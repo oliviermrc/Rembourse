@@ -10,6 +10,7 @@ Application web, utilisable sur téléphone, pour suivre les **remboursements sa
 - **Tableau de bord** : reste à recevoir, retards, bilan annuel (dépenses, remboursé, reste à charge), répartition par organisme et par personne.
 - **Filtres** par personne, organisme et statut, avec recherche.
 - **Partage** : plusieurs comptes (un par téléphone) rejoignent le même foyer avec un code d'invitation.
+- **Import de relevés** : captures d'écran ou PDF de décomptes Ameli et de relevés de mutuelle. Claude lit chaque ligne, l'appli la rapproche de vos soins et propose de marquer les remboursements reçus, de créer les soins manquants et de signaler les remboursements attendus absents du relevé.
 - **Export CSV** compatible Excel.
 - **Installable** sur l'écran d'accueil (PWA), avec mode sombre.
 
@@ -47,7 +48,15 @@ npm run build
 
 > GitHub Pages sur un dépôt **privé** nécessite un abonnement GitHub payant. Si le dépôt est privé et gratuit, deux solutions : le rendre public (seul le code est visible, les données restent dans Supabase), ou héberger `dist/` sur Netlify ou Vercel.
 
-### 3. Utiliser l'appli à plusieurs
+### 3. Activer l'import de relevés (facultatif)
+
+L'import utilise Claude (API Anthropic), appelé par une fonction Supabase qui garde la clé API à l'abri. Les fichiers ne sont pas enregistrés. Comptez quelques centimes par relevé.
+
+1. Sur [console.anthropic.com](https://console.anthropic.com), créez un compte, ajoutez quelques euros de crédit (**Billing**), puis créez une clé dans **API Keys**.
+2. Dans Supabase, allez dans **Edge Functions → Secrets** et ajoutez `ANTHROPIC_API_KEY` avec cette clé.
+3. Toujours dans **Edge Functions**, faites **Deploy a new function → Via Editor**. Nommez la fonction **`analyser-releve`**, remplacez le code proposé par le contenu de [`supabase/functions/analyser-releve/index.ts`](supabase/functions/analyser-releve/index.ts), puis **Deploy**. Laissez la vérification JWT activée : seuls les utilisateurs connectés peuvent appeler la fonction.
+
+### 4. Utiliser l'appli à plusieurs
 
 1. Ouvrez l'appli sur votre téléphone, créez un compte, puis créez le foyer.
 2. Dans **Famille**, ajoutez les caisses et mutuelles, puis les ayants droit avec leurs couvertures.

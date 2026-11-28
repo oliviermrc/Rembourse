@@ -1,4 +1,12 @@
 import type { Donnees, Foyer, LigneTable, Remboursement, Soin, Table } from '../types'
+import type { ResultatAnalyse } from '../lib/rapprochement'
+
+/** Une capture d'écran ou un PDF de relevé, prêt à être envoyé pour analyse. */
+export interface ImageReleve {
+  media_type: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf'
+  /** Contenu encodé en base64, sans préfixe data: */
+  data: string
+}
 
 export interface Utilisateur {
   id: string
@@ -27,4 +35,7 @@ export interface Api {
   supprimer(table: Table, id: string): Promise<void>
   /** Enregistre un soin et remplace l'ensemble de ses lignes de remboursement. */
   enregistrerSoin(soin: Soin, remboursements: Remboursement[]): Promise<void>
+
+  /** Lit des captures ou PDF de relevé (Sécu ou mutuelle) et renvoie les lignes extraites. */
+  analyserReleve(images: ImageReleve[], organisme: string, prenoms: string[]): Promise<ResultatAnalyse>
 }

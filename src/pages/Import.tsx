@@ -1,0 +1,343 @@
+import { useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Champ, EnTete } from '../components/ui'
+import { api } from '../data'
+import type { ImageReleve } from '../data/api'
+import { preparerFichier } from '../lib/images'
+import { aujourdhuiIso, formatDate, formatEuros, nouvelId } from '../lib/format'
+import { devinerCategorie, rapprocher, type Proposition, type Rapprochement, type ResultatAnalyse } from '../lib/rapprochement'
+import { useDonnees, useEtat } from '../store'
+import type { Remboursement, Soin } from '../types'
+
+const MAX_IMAGES = 6
+
+interface Capture {
+  id: string
+  image: ImageReleve
+  apercu: string | null
+  nom: string
+}
+
+const LIBELLES: Record<Proposition['type'], string> = {
+  maj: 'Remboursement reçu',
+  ajout_ligne: 'Ligne à ajouter',
+  deja: 'Déjà à jour',
+  nouveau: 'Soin absent de l’appli',
+}
+
+export default function Import() {
+  const d = useDonnees()
+  const { recharger } = useEtat()
+  const [organismeId, setOrganismeId] = useState('')
+  const [captures, setCaptures] = useState<Capture[]>([])
+  const [etape, setEtape] = useState<'choix' | 'analyse' | 'resultats' | 'termine'>('choix')
+  const [erreur, setErreur] = useState<string | null>(null)
+  const [analyse, setAnalyse] = useState<ResultatAnalyse | null>(null)
+  const [selection, setSelection] = useState<Set<number>>(new Set())
+  const [beneficiairesChoisis, setBeneficiairesChoisis] = useState<Record<number, string>>({})
+  const [nbAppliquees, setNbAppliquees] = useState(0)
+  const [enregistrement, setEnregistrement] = useState(false)
+  const entree = useRef<HTMLInputElement>(null)
+
+  const organisme = d.organismes.find((o) => o.id === organismeId)
+  const resultat: Rapprochement | null = useMemo(
+    () => (analyse && organismeId ? rapprocher(analyse, organismeId, d) : null),
+    // Figé sur les données au moment de l'analyse : l'application des changements ne doit pas le recalculer.
+    [analyse, organismeId], // eslint-disable-line react-hooks/exhaustive-deps
+  )
+
+  async function ajouterFichiers(fichiers: FileList | null) {
+    if (!fichiers) return
+    setErreur(null)
+    const place = MAX_IMAGES - captures.length
+    const liste = Array.from(fichiers).slice(0, place)
+    if (fichiers.length > place) setErreur(`${MAX_IMAGES} fichiers maximum par analyse.`)
+    try {
+      const prets = await Promise.all(liste.map(preparerFichier))
+      setCaptures((cs) => [...cs, ...prets.map((p) => ({ id: nouvelId(), ...p }))])
+    } catch (e) {
+      setErreur((e as Error).message)
+    }
+    if (entree.current) entree.current.value = ''
+  }
+
+  async function analyser() {
+    if (!organisme || captures.length === 0) return
+    setErreur(null)
+    setEtape('analyse')
+    try {
+      const res = await api.analyserReleve(
+        captures.map((c) => c.image),
+        organisme.nom,
+        d.beneficiaires.map((b) => b.prenom),
+      )
+      const r = rapprocher(res, organisme.id, d)
+      setAnalyse(res)
+      setSelection(new Set(r.propositions.flatMap((p, i) => (p.type === 'deja' || (p.type === 'nouveau' && !p.beneficiaireId) ? [] : [i]))))
+      setBeneficiairesChoisis({})
+      setEtape('resultats')
+    } catch (e) {
+      setErreur((e as Error).message)
+      setEtape('choix')
+    }
+  }
+
+  function basculer(i: number) {
+    setSelection((s) => {
+      const n = new Set(s)
+      if (n.has(i)) n.delete(i)
+      else n.add(i)
+      return n
+    })
+  }
+
+  async function appliquer() {
+    if (!resultat || !organisme) return
+    setErreur(null)
+    const parSoin = new Map<string, { soin: Soin; lignes: Remboursement[] }>()
+    const nouveaux: { soin: Soin; lignes: Remboursement[] }[] = []
+    const lignesDe = (soin: Soin) => {
+      let e = parSoin.get(soin.id)
+      if (!e) {
+        e = { soin, lignes: d.remboursements.filter((r) => r.soin_id === soin.id).map((r) => ({ ...r })) }
+        parSoin.set(soin.id, e)
+      }
+      return e.lignes
+    }
+
+    for (const i of selection) {
+      const p = resultat.propositions[i]
+      const l = p.ligne
+      const montant = l.montant_rembourse ?? 0
+      const tiersPayant = l.paye_a === 'professionnel'
+      const valeurs = tiersPayant
+        ? { montant_attendu: montant, montant_recu: null, date_reception: null, tiers_payant: true }
+        : { montant_recu: montant, date_reception: l.date_paiement ?? aujourdhuiIso(), tiers_payant: false }
+
+      if ((p.type === 'maj' || p.type === 'ajout_ligne') && p.soin) {
+        const lignes = lignesDe(p.soin)
+        const existante = lignes.find((r) => r.organisme_id === organisme.id)
+        if (existante) Object.assign(existante, valeurs)
+        else
+          lignes.push({
+            id: nouvelId(), foyer_id: d.foyerId, soin_id: p.soin.id, organisme_id: organisme.id,
+            montant_attendu: montant, ...valeurs,
+          })
+      } else if (p.type === 'nouveau') {
+        const beneficiaireId = beneficiairesChoisis[i] ?? p.beneficiaireId
+        if (!beneficiaireId) continue
+        const soin: Soin = {
+          id: nouvelId(),
+          foyer_id: d.foyerId,
+          beneficiaire_id: beneficiaireId,
+          date_soin: l.date_soin ?? aujourdhuiIso(),
+          categorie: devinerCategorie(l.acte),
+          praticien: l.praticien,
+          montant_paye: l.montant_paye ?? montant,
+          notes: `Importé d’un relevé ${organisme.nom} (${l.acte})`,
+        }
+        nouveaux.push({
+          soin,
+          lignes: [{
+            id: nouvelId(), foyer_id: d.foyerId, soin_id: soin.id, organisme_id: organisme.id,
+            montant_attendu: montant, ...valeurs,
+          }],
+        })
+      }
+    }
+
+    setEnregistrement(true)
+    try {
+      for (const { soin, lignes } of [...parSoin.values(), ...nouveaux]) await api.enregistrerSoin(soin, lignes)
+      await recharger()
+      setNbAppliquees(parSoin.size + nouveaux.length)
+      setEtape('termine')
+    } catch (e) {
+      setErreur((e as Error).message)
+    } finally {
+      setEnregistrement(false)
+    }
+  }
+
+  const prenom = (id: string | null | undefined) => d.beneficiaires.find((b) => b.id === id)?.prenom ?? '?'
+  const nbSelection = resultat
+    ? [...selection].filter((i) => {
+        const p = resultat.propositions[i]
+        return p.type !== 'nouveau' || beneficiairesChoisis[i] || p.beneficiaireId
+      }).length
+    : 0
+
+  if (etape === 'termine') {
+    return (
+      <>
+        <EnTete titre="Relevé importé" retour />
+        <div className="vide">
+          <strong>✓ {nbAppliquees} soin{nbAppliquees > 1 ? 's' : ''} mis à jour</strong>
+          <p>Les remboursements du relevé {organisme?.nom} ont été enregistrés.</p>
+          <Link className="bouton bouton-plein" to="/soins">Voir les soins</Link>
+          <button className="lien" onClick={() => { setCaptures([]); setAnalyse(null); setEtape('choix') }}>Importer un autre relevé</button>
+        </div>
+      </>
+    )
+  }
+
+  return (
+    <>
+      <EnTete titre="Importer un relevé" retour />
+      {erreur && <div className="alerte alerte-erreur">{erreur}</div>}
+
+      {etape !== 'resultats' && (
+        <>
+          <section className="carte formulaire">
+            <p className="discret">
+              Ajoutez des captures d’écran ou les PDF d’un décompte Ameli ou d’un relevé de mutuelle (6 fichiers maximum, PDF de 5 Mo maximum). L’appli lit chaque ligne et la compare à vos soins.
+            </p>
+            <Champ libelle="Relevé émis par">
+              <select value={organismeId} onChange={(e) => setOrganismeId(e.target.value)} disabled={etape === 'analyse'}>
+                <option value="">Choisir l’organisme…</option>
+                {d.organismes.map((o) => <option key={o.id} value={o.id}>{o.nom}</option>)}
+              </select>
+            </Champ>
+
+            <div className="vignettes">
+              {captures.map((c) => (
+                <div key={c.id} className="vignette">
+                  {c.apercu ? (
+                    <img src={c.apercu} alt="Capture du relevé" />
+                  ) : (
+                    <div className="vignette-pdf"><span>PDF</span><small>{c.nom}</small></div>
+                  )}
+                  {etape === 'choix' && (
+                    <button className="vignette-suppr" aria-label="Retirer le fichier" onClick={() => setCaptures((cs) => cs.filter((x) => x.id !== c.id))}>✕</button>
+                  )}
+                </div>
+              ))}
+              {captures.length < MAX_IMAGES && etape === 'choix' && (
+                <button className="vignette vignette-ajout" onClick={() => entree.current?.click()}>
+                  <span>+</span>
+                  {captures.length === 0 ? 'Captures ou PDF' : 'Ajouter'}
+                </button>
+              )}
+            </div>
+            <input ref={entree} type="file" accept="image/*,application/pdf,.pdf" multiple hidden onChange={(e) => ajouterFichiers(e.target.files)} />
+
+            <button className="bouton bouton-plein" disabled={!organisme || captures.length === 0 || etape === 'analyse'} onClick={analyser}>
+              {etape === 'analyse' ? <><span className="spinner spinner-clair" /> Analyse en cours…</> : 'Analyser le relevé'}
+            </button>
+            {etape === 'analyse' && <p className="discret centre">Comptez 20 à 60 secondes.</p>}
+          </section>
+          <p className="discret petit centre">
+            {api.mode === 'demo'
+              ? 'Mode démo : le relevé est simulé, les fichiers ne sont pas lus.'
+              : 'Les fichiers sont envoyés à Claude (Anthropic) pour être lus, puis oubliés : ils ne sont pas enregistrés.'}
+          </p>
+        </>
+      )}
+
+      {etape === 'resultats' && resultat && analyse && (
+        <>
+          <section className="carte">
+            <div className="carte-titre">
+              <h2>{organisme?.nom}</h2>
+              <button className="lien" onClick={() => setEtape('choix')}>Modifier</button>
+            </div>
+            <div className="compteurs">
+              {(['maj', 'ajout_ligne', 'nouveau', 'deja'] as const).map((t) => {
+                const n = resultat.propositions.filter((p) => p.type === t).length
+                return n > 0 ? <span key={t} className={`compteur compteur-${t}`}>{n} · {LIBELLES[t]}</span> : null
+              })}
+              {resultat.absents.length > 0 && <span className="compteur compteur-absent">{resultat.absents.length} · Absent du relevé</span>}
+            </div>
+            {analyse.remarques && <p className="discret petit">ℹ︎ {analyse.remarques}</p>}
+            {analyse.lignes.length === 0 && <p className="discret">Aucune ligne de remboursement n’a été trouvée dans ces fichiers.</p>}
+          </section>
+
+          {resultat.propositions.map((p, i) => {
+            const l = p.ligne
+            const coche = selection.has(i)
+            const ecart = p.remboursement && l.montant_rembourse !== null && Math.abs(p.remboursement.montant_attendu - l.montant_rembourse) > 0.05
+            return (
+              <section key={i} className={`carte proposition proposition-${p.type}` + (coche ? ' cochee' : '')}>
+                <label className="proposition-tete">
+                  <input type="checkbox" checked={coche} disabled={p.type === 'deja'} onChange={() => basculer(i)} />
+                  <div className="ligne-texte">
+                    <strong>{l.acte}</strong>
+                    <small>
+                      {l.beneficiaire ?? 'Bénéficiaire ?'} · {formatDate(l.date_soin)}{l.praticien ? ` · ${l.praticien}` : ''}
+                    </small>
+                  </div>
+                  <div className="ligne-montant">
+                    <strong>{l.montant_rembourse === null ? '—' : formatEuros(l.montant_rembourse)}</strong>
+                    <small>{l.montant_paye !== null ? `sur ${formatEuros(l.montant_paye)}` : ''}</small>
+                  </div>
+                </label>
+                <div className="proposition-action">
+                  <span className={`badge badge-prop-${p.type}`}>{LIBELLES[p.type]}</span>
+                  {p.ambigu && <span className="badge badge-partiel">À vérifier</span>}
+                  {l.paye_a === 'professionnel' && <span className="badge badge-tiers_payant">Tiers payant</span>}
+                </div>
+                {p.soin && (
+                  <p className="proposition-detail">
+                    {p.type === 'deja' ? 'Correspond à ' : p.type === 'ajout_ligne' ? 'Ajouter ce remboursement au soin ' : 'Soin : '}
+                    <Link to={`/soins/${p.soin.id}`} className="lien">
+                      {p.soin.categorie} de {prenom(p.soin.beneficiaire_id)} du {formatDate(p.soin.date_soin)}
+                    </Link>
+                    {ecart && p.remboursement && (
+                      <span className="rouge"> · attendu {formatEuros(p.remboursement.montant_attendu)}, écart {formatEuros((l.montant_rembourse ?? 0) - p.remboursement.montant_attendu)}</span>
+                    )}
+                  </p>
+                )}
+                {p.type === 'nouveau' && (
+                  <div className="proposition-detail">
+                    <p className="discret">Aucun soin correspondant : il sera créé ({devinerCategorie(l.acte)}).</p>
+                    {!p.beneficiaireId && (
+                      <select
+                        value={beneficiairesChoisis[i] ?? ''}
+                        onChange={(e) => {
+                          setBeneficiairesChoisis((b) => ({ ...b, [i]: e.target.value }))
+                          if (e.target.value) setSelection((s) => new Set(s).add(i))
+                        }}
+                      >
+                        <option value="">Pour qui ? (obligatoire)</option>
+                        {d.beneficiaires.map((b) => <option key={b.id} value={b.id}>{b.prenom}</option>)}
+                      </select>
+                    )}
+                  </div>
+                )}
+              </section>
+            )
+          })}
+
+          {resultat.absents.length > 0 && (
+            <section className="carte">
+              <h2>Attendus mais absents de ce relevé</h2>
+              <p className="discret">Soins de la période couverte pour lesquels {organisme?.nom} n’a encore rien versé.</p>
+              <ul className="liste">
+                {resultat.absents.map(({ soin, remboursement }) => (
+                  <li key={remboursement.id}>
+                    <Link to={`/soins/${soin.id}`} className="ligne">
+                      <div className="ligne-texte">
+                        <strong>{soin.categorie}</strong>
+                        <small>{prenom(soin.beneficiaire_id)} · {formatDate(soin.date_soin)}</small>
+                      </div>
+                      <div className="ligne-montant">
+                        <strong>{formatEuros(remboursement.montant_attendu)}</strong>
+                        <small>attendu</small>
+                      </div>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          <div className="actions-bas actions-collantes">
+            <button className="bouton bouton-plein" disabled={nbSelection === 0 || enregistrement} onClick={appliquer}>
+              {enregistrement ? 'Enregistrement…' : `Appliquer ${nbSelection} modification${nbSelection > 1 ? 's' : ''}`}
+            </button>
+          </div>
+        </>
+      )}
+    </>
+  )
+}

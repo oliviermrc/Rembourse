@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest'
+import { devinerCategorie, rapprocher, trouverBeneficiaire, type LigneReleve } from './rapprochement'
+import type { Donnees, Remboursement } from '../types'
+
+const r = (p: Partial<Remboursement>): Remboursement => ({
+  id: 'r', foyer_id: 'f', soin_id: 's', organisme_id: 'cpam', montant_attendu: 10,
+  montant_recu: null, date_reception: null, tiers_payant: false, ...p,
+})
+
+const ligne = (p: Partial<LigneReleve>): LigneReleve => ({
+  date_soin: null, beneficiaire: null, acte: 'Consultation', praticien: null, montant_paye: null,
+  base_remboursement: null, montant_rembourse: null, date_paiement: null, paye_a: 'assure', ...p,
+})
+
+function donnees(): Donnees {
+  const ben = (id: string, prenom: string) => ({ id, foyer_id: 'f', prenom, nom: null, date_naissance: null, couleur: '#000', notes: null })
+  const soin = (id: string, b: string, date: string, categorie: string, montant: number) =>
+    ({ id, foyer_id: 'f', beneficiaire_id: b, date_soin: date, categorie, praticien: null, montant_paye: montant, notes: null })
+  return {
+    organismes: [
+      { id: 'cpam', foyer_id: 'f', nom: 'CPAM', type: 'obligatoire', delai_jours: 15, telephone: null, notes: null },
+      { id: 'mut', foyer_id: 'f', nom: 'Mutuelle', type: 'complementaire', delai_jours: 30, telephone: null, notes: null },
+    ],
+    beneficiaires: [ben('b1', 'Léa'), ben('b2', 'Hugo'), ben('b3', 'Hélène')],
+    couvertures: [],
+    soins: [
+      soin('s1', 'b1', '2026-10-05', 'Consultation généraliste', 30),
+      soin('s2', 'b2', '2026-10-07', 'Pharmacie', 42.6),
+      soin('s3', 'b2', '2026-10-20', 'Kinésithérapie', 96),
+      soin('s4', 'b1', '2026-10-12', 'Dentaire', 120),
+    ],
+    remboursements: [
+      r({ id: 'r1', soin_id: 's1', montant_attendu: 18.5 }),
+      r({ id: 'r2', soin_id: 's2', montant_attendu: 27.1, montant_recu: 27.1, date_reception: '2026-10-10' }),
+      r({ id: 'r3', soin_id: 's3', montant_attendu: 38.4 }),
+      r({ id: 'r4', soin_id: 's4', organisme_id: 'mut', montant_attendu: 50 }),
+    ],
+    membres: [],
+  }
+}
+
+describe('trouverBeneficiaire', () => {
+  const d = donnees()
+  it('reconnaît un prénom en majuscules, sans accents ou avec le nom', () => {
+    expect(trouverBeneficiaire('LEA', d.beneficiaires)).toBe('b1')
+    expect(trouverBeneficiaire('MARTIN HUGO', d.beneficiaires)).toBe('b2')
+    expect(trouverBeneficiaire('Helene', d.beneficiaires)).toBe('b3')
+    expect(trouverBeneficiaire('Paul', d.beneficiaires)).toBeNull()
+    expect(trouverBeneficiaire(null, d.beneficiaires)).toBeNull()
+  })
+})
+
+describe('devinerCategorie', () => {
+  it('déduit le type de soin du libellé du relevé', () => {
+    expect(devinerCategorie('PHARMACIE - Médicaments 65%')).toBe('Pharmacie')
+    expect(devinerCategorie('Consultation médecin généraliste')).toBe('Consultation généraliste')
+    expect(devinerCategorie('Séance de kinésithérapie')).toBe('Kinésithérapie')
+    expect(devinerCategorie('Truc inconnu')).toBe('Autre')
+  })
+})
+
+describe('rapprocher', () => {
+  it('associe les lignes aux soins et propose la bonne action', () => {
+    const { propositions, absents } = rapprocher(
+      {
+        organisme_detecte: 'CPAM',
+        remarques: '',
+        lignes: [
+          // Même date, même personne, montant attendu : à marquer reçu.
+          ligne({ date_soin: '2026-10-05', beneficiaire: 'LEA', montant_paye: 30, montant_rembourse: 18.5, date_paiement: '2026-10-09' }),
+          // Déjà reçu avec le même montant.
+          ligne({ date_soin: '2026-10-07', beneficiaire: 'HUGO', acte: 'Pharmacie', montant_paye: 42.6, montant_rembourse: 27.1 }),
+          // Date décalée d'un jour, soin sans ligne CPAM : ligne à ajouter.
+          ligne({ date_soin: '2026-10-13', beneficiaire: 'Léa', acte: 'Soins dentaires', montant_paye: 120, montant_rembourse: 30.1 }),
+          // Aucun soin correspondant : à créer.
+          ligne({ date_soin: '2026-10-15', beneficiaire: 'Hélène', acte: 'Radiographie', montant_paye: 25, montant_rembourse: 17.5 }),
+        ],
+      },
+      'cpam',
+      donnees(),
+    )
+    expect(propositions.map((p) => p.type)).toEqual(['maj', 'deja', 'ajout_ligne', 'nouveau'])
+    expect(propositions[0].soin?.id).toBe('s1')
+    expect(propositions[2].soin?.id).toBe('s4')
+    expect(propositions[3].beneficiaireId).toBe('b3')
+    // Le soin de kiné du 20/10 est hors de la période du relevé (05/10 → 15/10).
+    expect(absents).toHaveLength(0)
+  })
+
+  it('signale les attendus absents du relevé sur sa période', () => {
+    const { propositions, absents } = rapprocher(
+      { organisme_detecte: null, remarques: '', lignes: [ligne({ date_soin: '2026-10-01', beneficiaire: 'Hugo', montant_rembourse: 5 }), ligne({ date_soin: '2026-10-25', beneficiaire: 'Léa', montant_rembourse: 7 })] },
+      'cpam',
+      donnees(),
+    )
+    expect(propositions.every((p) => p.type === 'nouveau')).toBe(true)
+    expect(absents.map((a) => a.soin.id).sort()).toEqual(['s1', 's3'])
+  })
+
+  it('refuse une correspondance trop éloignée en date', () => {
+    const { propositions } = rapprocher(
+      { organisme_detecte: null, remarques: '', lignes: [ligne({ date_soin: '2026-10-15', beneficiaire: 'Léa', montant_paye: 30, montant_rembourse: 18.5 })] },
+      'cpam',
+      donnees(),
+    )
+    expect(propositions[0].type).toBe('nouveau')
+  })
+})

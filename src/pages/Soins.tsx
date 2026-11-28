@@ -60,7 +60,15 @@ export default function Soins() {
 
   return (
     <>
-      <EnTete titre="Soins" action={<Link className="bouton bouton-petit" to="/soins/nouveau">+ Ajouter</Link>} />
+      <EnTete
+        titre="Soins"
+        action={
+          <>
+            <Link className="bouton bouton-petit" to="/import">Importer</Link>
+            <Link className="bouton bouton-petit bouton-plein" to="/soins/nouveau">+ Ajouter</Link>
+          </>
+        }
+      />
 
       <div className="filtres">
         <input type="search" placeholder="Rechercher (praticien, type…)" value={recherche} onChange={(e) => changer('q', e.target.value)} />

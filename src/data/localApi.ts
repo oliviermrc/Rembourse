@@ -1,6 +1,7 @@
 import type { Api, Utilisateur } from './api'
 import type { Donnees, Foyer, LigneTable, Remboursement, Soin, Table } from '../types'
 import { nouvelId } from '../lib/format'
+import type { ResultatAnalyse } from '../lib/rapprochement'
 
 /** Mode démo : données stockées dans le navigateur, sans compte ni serveur. */
 
@@ -143,6 +144,43 @@ export function creerApiLocale(): Api {
       else d.soins.push(copie(soin))
       d.remboursements = d.remboursements.filter((r) => r.soin_id !== soin.id).concat(copie(remboursements))
       sauver()
+    },
+
+    /** Simulation : fabrique un relevé plausible à partir des données de démo (aucune image n'est lue). */
+    async analyserReleve(_images, organisme, prenoms) {
+      await new Promise((r) => setTimeout(r, 1200))
+      const d = Object.values(etat.donnees).find((x) => x.organismes.some((o) => o.nom === organisme))
+      const org = d?.organismes.find((o) => o.nom === organisme)
+      if (!d || !org) return { organisme_detecte: organisme, lignes: [], remarques: 'Démo : organisme inconnu.' }
+      const attendus = d.remboursements.filter((r) => r.organisme_id === org.id && r.montant_recu === null && !r.tiers_payant)
+      const lignes: ResultatAnalyse['lignes'] = attendus.slice(0, 3).map((r, i) => {
+        const soin = d.soins.find((s) => s.id === r.soin_id)!
+        const ben = d.beneficiaires.find((b) => b.id === soin.beneficiaire_id)
+        return {
+          date_soin: soin.date_soin,
+          beneficiaire: ben?.prenom.toUpperCase() ?? null,
+          acte: soin.categorie,
+          praticien: soin.praticien,
+          montant_paye: soin.montant_paye,
+          base_remboursement: null,
+          // La deuxième ligne est remboursée un peu moins que prévu, pour montrer un écart.
+          montant_rembourse: i === 1 ? Math.round(r.montant_attendu * 80) / 100 : r.montant_attendu,
+          date_paiement: soin.date_soin,
+          paye_a: 'assure',
+        }
+      })
+      lignes.push({
+        date_soin: lignes[0]?.date_soin ?? new Date().toISOString().slice(0, 10),
+        beneficiaire: prenoms[0] ?? null,
+        acte: 'Pharmacie - médicaments',
+        praticien: 'Pharmacie des Lilas',
+        montant_paye: 18.4,
+        base_remboursement: 18.4,
+        montant_rembourse: 11.04,
+        date_paiement: null,
+        paye_a: 'professionnel',
+      })
+      return { organisme_detecte: organisme, lignes, remarques: 'Démo : relevé simulé, les fichiers ne sont pas lus.' }
     },
   }
 }

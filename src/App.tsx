@@ -11,6 +11,7 @@ import Famille from './pages/Famille'
 import BeneficiaireForm from './pages/BeneficiaireForm'
 import OrganismeForm from './pages/OrganismeForm'
 import Reglages from './pages/Reglages'
+import Import from './pages/Import'
 
 const icones = {
   accueil: <path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6h-6v6H4a1 1 0 01-1-1z" />,
@@ -67,6 +68,7 @@ export default function App() {
             <Route path="/famille/:id" element={<BeneficiaireForm />} />
             <Route path="/organismes/:id" element={<OrganismeForm />} />
             <Route path="/reglages" element={<Reglages />} />
+            <Route path="/import" element={<Import />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         )}

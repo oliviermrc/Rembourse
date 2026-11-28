@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js'
 import type { Api, Utilisateur } from './api'
 import type { Donnees, Foyer, Remboursement, Soin, Table } from '../types'
+import type { ResultatAnalyse } from '../lib/rapprochement'
 
 const versUtilisateur = (u: User | null | undefined): Utilisateur | null =>
   u ? { id: u.id, email: u.email ?? null } : null
@@ -120,6 +121,26 @@ export function creerApiSupabase(url: string, cle: string): Api {
       if (gardes.length > 0) suppression = suppression.not('id', 'in', `(${gardes.join(',')})`)
       verifier(await suppression)
       if (remboursements.length > 0) verifier(await sb.from('remboursements').upsert(remboursements))
+    },
+
+    async analyserReleve(images, organisme, prenoms) {
+      const { data, error } = await sb.functions.invoke('analyser-releve', { body: { images, organisme, prenoms } })
+      if (error) {
+        // Le message utile est dans le corps de la réponse d'erreur de la fonction.
+        let detail: string | null = null
+        const contexte = (error as { context?: Response }).context
+        if (contexte && typeof contexte.json === 'function') {
+          try {
+            detail = ((await contexte.json()) as { erreur?: string }).erreur ?? null
+          } catch {
+            /* corps illisible */
+          }
+        }
+        if (!detail && /not found|404/i.test(error.message))
+          detail = "La fonction « analyser-releve » n'est pas encore déployée dans Supabase."
+        throw new Error(detail ?? traduireErreur(error.message))
+      }
+      return data as ResultatAnalyse
     },
   }
 }

@@ -59,6 +59,15 @@ export default function Tableau() {
         </Link>
       </section>
 
+      <Link to="/import" className="carte carte-import">
+        <span className="carte-import-icone" aria-hidden>📄</span>
+        <div className="ligne-texte">
+          <strong>Importer un relevé</strong>
+          <small>Captures Ameli ou mutuelle : l’appli coche ce qui a été remboursé.</small>
+        </div>
+        <span className="chevron">›</span>
+      </Link>
+
       <section className="carte">
         <div className="carte-titre">
           <h2>Bilan</h2>
