@@ -35,7 +35,7 @@ npm run build
 1. Créez un compte sur [supabase.com](https://supabase.com), puis **New project**. Choisissez une région européenne (Paris ou Frankfurt).
 2. Dans **SQL Editor → New query**, collez le contenu de [`supabase/schema.sql`](supabase/schema.sql), puis **Run**.
 3. Dans **Project Settings → API**, notez l'**URL du projet** et la clé **anon / publishable**. Cette clé est publique par conception : la sécurité repose sur les règles RLS.
-4. Dans **Authentication → URL Configuration**, mettez l'adresse de l'appli (voir l'étape 2), par exemple `https://oliviermrc.github.io/rembourse/`, dans **Site URL** et dans **Redirect URLs**.
+4. Dans **Authentication → URL Configuration**, mettez l'adresse de l'appli (voir l'étape 2), par exemple `https://oliviermrc.github.io/Rembourse/`, dans **Site URL** et dans **Redirect URLs**.
 
 ### 2. Publier l'appli sur GitHub Pages
 
