@@ -65,14 +65,23 @@ describe('bilanSoin', () => {
     const b1 = bilanSoin(d.soins[0], d, AUJ)
     expect(b1.aRecevoir).toBe(80)
     expect(b1.rembourse).toBe(0)
-    expect(b1.resteACharge).toBe(20)
+    // Rien n'a encore été remboursé : tout le montant payé reste à charge.
+    expect(b1.resteACharge).toBe(100)
     expect(b1.statut).toBe('retard')
 
     const b2 = bilanSoin(d.soins[1], d, AUJ)
     expect(b2.aRecevoir).toBe(0)
     expect(b2.rembourse).toBe(34) // 26 en tiers payant + 8 reçus
-    expect(b2.resteACharge).toBe(6)
+    expect(b2.resteACharge).toBe(6) // 40 − (26 + 8)
     expect(b2.statut).toBe('partiel')
+  })
+
+  it('déduit du montant payé les remboursements au fur et à mesure qu’ils arrivent', () => {
+    const d = donnees()
+    d.remboursements[0] = { ...d.remboursements[0], montant_recu: 30, date_reception: '2026-06-10' }
+    expect(bilanSoin(d.soins[0], d, AUJ).resteACharge).toBe(70) // 100 − 30 reçus de la CPAM
+    d.remboursements[1] = { ...d.remboursements[1], montant_recu: 45, date_reception: '2026-06-20' }
+    expect(bilanSoin(d.soins[0], d, AUJ).resteACharge).toBe(25) // 100 − 30 − 45 reçus de la mutuelle
   })
 })
 
@@ -83,7 +92,7 @@ describe('synthese', () => {
     expect(s.nbEnRetard).toBe(1)
     expect(s.montantEnRetard).toBe(30)
     expect(s.depenses).toBe(100)
-    expect(s.resteACharge).toBe(20)
+    expect(s.resteACharge).toBe(100)
     expect(s.parOrganisme.find((o) => o.organisme.id === 'mut')?.aRecevoir).toBe(50)
     expect(s.parBeneficiaire.find((p) => p.beneficiaireId === 'b2')?.depenses).toBe(0)
 

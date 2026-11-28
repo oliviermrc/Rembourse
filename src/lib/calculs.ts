@@ -46,10 +46,13 @@ export function resteARecevoir(r: Remboursement): number {
   return Math.max(0, r.montant_attendu)
 }
 
-/** Montant couvert par une ligne : reçu, ou attendu tant qu'elle n'est pas soldée. */
-export function montantCouvert(r: Remboursement): number {
+/**
+ * Montant effectivement remboursé par une ligne : le montant reçu, ou la part prise en charge
+ * en tiers payant (versée directement au praticien). Une ligne encore attendue compte pour 0.
+ */
+export function montantRembourse(r: Remboursement): number {
   if (r.tiers_payant) return r.montant_attendu
-  return r.montant_recu ?? r.montant_attendu
+  return r.montant_recu ?? 0
 }
 
 export interface BilanSoin {
@@ -69,16 +72,14 @@ export function bilanSoin(soin: Soin, donnees: Donnees, aujourdhui = new Date())
       statut: statutRemboursement(r, soin, donnees.organismes.find((o) => o.id === r.organisme_id), aujourdhui),
     }))
   const aRecevoir = arrondi(lignes.reduce((t, l) => t + resteARecevoir(l.r), 0))
-  const couvert = lignes.reduce((t, l) => t + montantCouvert(l.r), 0)
-  const rembourse = arrondi(
-    lignes.reduce((t, l) => t + (l.r.tiers_payant ? l.r.montant_attendu : (l.r.montant_recu ?? 0)), 0),
-  )
+  const rembourse = arrondi(lignes.reduce((t, l) => t + montantRembourse(l.r), 0))
   return {
     soin,
     lignes,
     aRecevoir,
     rembourse,
-    resteACharge: arrondi(Math.max(0, soin.montant_paye - couvert)),
+    // Reste à charge = montant payé − montants remboursés par les organismes.
+    resteACharge: arrondi(soin.montant_paye - rembourse),
     statut: statutGlobal(lignes.map((l) => l.statut)),
   }
 }

@@ -61,8 +61,14 @@ export default function SoinForm() {
   }, [existant, beneficiaireId, d.beneficiaires])
 
   const montantPaye = lireMontant(montant) ?? 0
-  const totalAttendu = arrondi(lignes.reduce((t, l) => t + (lireMontant(l.attendu) ?? 0), 0))
-  const resteACharge = arrondi(montantPaye - totalAttendu)
+  // Remboursé = montants reçus + parts en tiers payant ; les lignes encore attendues n'en font pas partie.
+  const totalRembourse = arrondi(
+    lignes.reduce((t, l) => t + (l.tiers_payant ? (lireMontant(l.attendu) ?? 0) : (lireMontant(l.recu) ?? 0)), 0),
+  )
+  const encoreAttendu = arrondi(
+    lignes.reduce((t, l) => t + (!l.tiers_payant && !l.recu.trim() ? (lireMontant(l.attendu) ?? 0) : 0), 0),
+  )
+  const resteACharge = arrondi(montantPaye - totalRembourse)
   const orgsDisponibles = useMemo(
     () => d.organismes.filter((o) => !lignes.some((l) => l.organisme_id === o.id)),
     [d.organismes, lignes],
@@ -255,11 +261,15 @@ export default function SoinForm() {
           )}
           {lignes.length > 0 && (
             <dl className="bilan bilan-compact">
-              <div><dt>Total pris en charge</dt><dd>{formatEuros(totalAttendu)}</dd></div>
-              <div><dt>Reste à charge estimé</dt><dd className={resteACharge < 0 ? 'rouge' : ''}>{formatEuros(resteACharge)}</dd></div>
+              <div><dt>Montant payé</dt><dd>{formatEuros(montantPaye)}</dd></div>
+              <div><dt>Remboursé</dt><dd className="vert">− {formatEuros(totalRembourse)}</dd></div>
+              <div><dt>Reste à charge</dt><dd className={resteACharge < 0 ? 'rouge' : ''}>{formatEuros(resteACharge)}</dd></div>
+              {encoreAttendu > 0 && (
+                <div><dt>Encore attendu</dt><dd className="discret-dd">{formatEuros(encoreAttendu)}</dd></div>
+              )}
             </dl>
           )}
-          {resteACharge < 0 && <p className="champ-aide rouge">Le total attendu dépasse le montant payé.</p>}
+          {resteACharge < 0 && <p className="champ-aide rouge">Les remboursements dépassent le montant payé.</p>}
         </section>
 
         <section className="carte">

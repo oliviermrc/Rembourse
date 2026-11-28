@@ -368,3 +368,4 @@ input[type='date'] { -webkit-appearance: none; appearance: none; }
 .vignette-pdf { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 100%; padding: 8px; text-align: center; }
 .vignette-pdf span { background: var(--rouge); color: #fff; font-weight: 700; font-size: 0.8rem; padding: 4px 8px; border-radius: 6px; }
 .vignette-pdf small { font-size: 0.7rem; color: var(--texte-2); word-break: break-all; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.discret-dd { color: var(--texte-2); font-weight: 500 !important; }
