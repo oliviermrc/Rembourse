@@ -50,7 +50,7 @@ npm run build
 
 ### 3. Activer l'import de relevés (facultatif)
 
-L'import utilise Claude (API Anthropic), appelé par une fonction Supabase qui garde la clé API à l'abri. Les fichiers ne sont pas enregistrés. Comptez quelques centimes par relevé.
+L'import utilise Claude (API Anthropic), appelé par une fonction Supabase qui garde la clé API à l'abri. Les fichiers ne sont pas enregistrés. Le modèle utilisé (Claude Haiku 5.5) revient à moins d'un centime par relevé.
 
 1. Sur [console.anthropic.com](https://console.anthropic.com), créez un compte, ajoutez quelques euros de crédit (**Billing**), puis créez une clé dans **API Keys**.
 2. Dans Supabase, allez dans **Edge Functions → Secrets** et ajoutez `ANTHROPIC_API_KEY` avec cette clé.

@@ -1,6 +1,8 @@
 import type { ImageReleve } from '../data/api'
 
-const COTE_MAX = 2000
+// 1568 px : au-delà, l'API réduit l'image de toute façon ; en dessous, le texte reste lisible.
+// Le coût d'une image est proportionnel à sa surface (≈ largeur × hauteur / 750 tokens).
+const COTE_MAX = 1568
 export const TAILLE_MAX_PDF = 5 * 1024 * 1024
 
 function lireBase64(fichier: File): Promise<string> {
@@ -24,7 +26,7 @@ export async function preparerFichier(fichier: File): Promise<{ image: ImageRele
 }
 
 /**
- * Réduit une capture d'écran (côté max 2000 px) et l'encode en JPEG base64.
+ * Réduit une capture d'écran (côté max 1568 px) et l'encode en JPEG base64.
  * Les captures de téléphone sont très hautes : on conserve le ratio, sans recadrer.
  */
 export async function preparerImage(fichier: File): Promise<{ image: ImageReleve; apercu: string }> {

@@ -5,7 +5,7 @@
 // Secret requis (Supabase > Edge Functions > Secrets) : ANTHROPIC_API_KEY
 
 import Anthropic from 'npm:@anthropic-ai/sdk@1.14.0'
-import { betaZodOutputFormat } from 'npm:@anthropic-ai/sdk@1.14.0/helpers/beta/zod'
+import { zodOutputFormat } from 'npm:@anthropic-ai/sdk@1.14.0/helpers/zod'
 import { z } from 'npm:zod@4.6.7'
 
 const CORS = {
@@ -13,6 +13,12 @@ const CORS = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 }
+
+// Réglages choisis pour consommer le moins de tokens possible :
+// Claude Haiku 5.5 (le modèle le moins cher, adapté à l'extraction), effort minimal, sans réflexion préalable.
+// Si la lecture des relevés manque de fiabilité, passer à 'claude-sonnet-5-5' ou réactiver la réflexion.
+const MODELE = 'claude-haiku-5-5'
+const MAX_TOKENS_SORTIE = 8000 // plafond de sécurité : seuls les tokens réellement produits sont facturés
 
 const MAX_IMAGES = 6
 const MAX_BASE64 = 7_500_000 // ≈ 5 Mo de fichier une fois encodé
@@ -80,12 +86,11 @@ Extrais chaque prestation (une ligne par acte remboursé ou refusé). Règles :
 - N'invente rien : mets null quand une valeur est illisible ou absente.`
 
   try {
-    const message = await client.beta.messages.parse({
-      model: 'claude-opus-5-5',
-      max_tokens: 16000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      output_config: { format: betaZodOutputFormat(Resultat), effort: 'medium' },
+    const message = await client.messages.parse({
+      model: MODELE,
+      max_tokens: MAX_TOKENS_SORTIE,
+      thinking: { type: 'disabled' },
+      output_config: { format: zodOutputFormat(Resultat), effort: 'low' },
       messages: [
         {
           role: 'user',
