@@ -1,0 +1,121 @@
+import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js'
+import type { Api, Utilisateur } from './api'
+import type { Donnees, Foyer, Remboursement, Soin, Table } from '../types'
+
+const versUtilisateur = (u: User | null | undefined): Utilisateur | null =>
+  u ? { id: u.id, email: u.email ?? null } : null
+
+function verifier<R extends { data?: unknown; error: { message: string } | null }>(res: R): NonNullable<R['data']> {
+  if (res.error) throw new Error(traduireErreur(res.error.message))
+  return res.data as NonNullable<R['data']>
+}
+
+function traduireErreur(message: string): string {
+  const m = message.toLowerCase()
+  if (m.includes('invalid login credentials')) return 'E-mail ou mot de passe incorrect.'
+  if (m.includes('email not confirmed')) return 'Adresse e-mail non confirmée : cliquez sur le lien reçu par e-mail.'
+  if (m.includes('user already registered')) return 'Un compte existe déjà avec cette adresse.'
+  if (m.includes('password should be at least')) return 'Le mot de passe doit contenir au moins 6 caractères.'
+  if (m.includes('code invalide')) return "Code d'invitation invalide."
+  if (m.includes('failed to fetch')) return 'Connexion au serveur impossible. Vérifiez votre réseau.'
+  return message
+}
+
+export function creerApiSupabase(url: string, cle: string): Api {
+  const sb: SupabaseClient = createClient(url, cle, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+  })
+  const redirection = () => window.location.origin + window.location.pathname
+
+  return {
+    mode: 'supabase',
+
+    async utilisateurCourant() {
+      const { data } = await sb.auth.getSession()
+      return versUtilisateur(data.session?.user)
+    },
+
+    surChangementSession(cb) {
+      const { data } = sb.auth.onAuthStateChange((_e, session) => cb(versUtilisateur(session?.user)))
+      return () => data.subscription.unsubscribe()
+    },
+
+    async connexion(email, motDePasse) {
+      verifier(await sb.auth.signInWithPassword({ email, password: motDePasse }))
+    },
+
+    async inscription(email, motDePasse) {
+      const data = verifier(
+        await sb.auth.signUp({ email, password: motDePasse, options: { emailRedirectTo: redirection() } }),
+      )
+      return !data.session
+    },
+
+    async motDePasseOublie(email) {
+      verifier(await sb.auth.resetPasswordForEmail(email, { redirectTo: redirection() }))
+    },
+
+    async deconnexion() {
+      await sb.auth.signOut()
+    },
+
+    async mesFoyers() {
+      return verifier(await sb.from('foyers').select('id, nom, code_invitation').order('created_at')) as Foyer[]
+    },
+
+    async creerFoyer(nom) {
+      return verifier(await sb.rpc('creer_foyer', { p_nom: nom })) as string
+    },
+
+    async rejoindreFoyer(code) {
+      return verifier(await sb.rpc('rejoindre_foyer', { p_code: code.trim().toUpperCase() })) as string
+    },
+
+    async renommerFoyer(foyerId, nom) {
+      verifier(await sb.from('foyers').update({ nom }).eq('id', foyerId))
+    },
+
+    async charger(foyerId) {
+      const parFoyer = (t: string) => sb.from(t).select('*').eq('foyer_id', foyerId)
+      const [organismes, beneficiaires, couvertures, soins, remboursements, membres] = await Promise.all([
+        parFoyer('organismes').order('nom'),
+        parFoyer('beneficiaires').order('date_naissance', { nullsFirst: false }),
+        parFoyer('couvertures').order('ordre'),
+        parFoyer('soins').order('date_soin', { ascending: false }),
+        parFoyer('remboursements'),
+        sb.from('foyer_membres').select('foyer_id, user_id, email').eq('foyer_id', foyerId),
+      ])
+      const nombre = (v: unknown) => (v === null || v === undefined ? null : Number(v))
+      return {
+        organismes: verifier(organismes),
+        beneficiaires: verifier(beneficiaires),
+        couvertures: verifier(couvertures),
+        // Postgres renvoie les numeric sous forme de texte : on les convertit.
+        soins: verifier(soins).map((s: Soin) => ({ ...s, montant_paye: Number(s.montant_paye) })),
+        remboursements: verifier(remboursements).map((r: Remboursement) => ({
+          ...r,
+          montant_attendu: Number(r.montant_attendu),
+          montant_recu: nombre(r.montant_recu),
+        })),
+        membres: verifier(membres),
+      } as Donnees
+    },
+
+    async enregistrer(table, ligne) {
+      verifier(await sb.from(table).upsert(ligne))
+    },
+
+    async supprimer(table: Table, id: string) {
+      verifier(await sb.from(table).delete().eq('id', id))
+    },
+
+    async enregistrerSoin(soin, remboursements) {
+      verifier(await sb.from('soins').upsert(soin))
+      const gardes = remboursements.map((r) => r.id)
+      let suppression = sb.from('remboursements').delete().eq('soin_id', soin.id)
+      if (gardes.length > 0) suppression = suppression.not('id', 'in', `(${gardes.join(',')})`)
+      verifier(await suppression)
+      if (remboursements.length > 0) verifier(await sb.from('remboursements').upsert(remboursements))
+    },
+  }
+}

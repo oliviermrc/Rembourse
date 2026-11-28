@@ -1,0 +1,131 @@
+import { useMemo } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { Badge, EnTete, Pastille, Vide } from '../components/ui'
+import { bilanSoin, estEnAttente, type BilanSoin } from '../lib/calculs'
+import { formatDate, formatEuros, formatMois } from '../lib/format'
+import { useDonnees } from '../store'
+
+type FiltreStatut = '' | 'attente' | 'retard' | 'regle'
+
+export default function Soins() {
+  const d = useDonnees()
+  const [params, setParams] = useSearchParams()
+  const beneficiaire = params.get('beneficiaire') ?? ''
+  const organisme = params.get('organisme') ?? ''
+  const statut = (params.get('statut') ?? '') as FiltreStatut
+  const recherche = params.get('q') ?? ''
+
+  const changer = (cle: string, valeur: string) => {
+    const p = new URLSearchParams(params)
+    if (valeur) p.set(cle, valeur)
+    else p.delete(cle)
+    setParams(p, { replace: true })
+  }
+
+  const bilans = useMemo(() => {
+    const q = recherche.trim().toLowerCase()
+    return d.soins
+      .map((s) => bilanSoin(s, d))
+      .filter((b) => {
+        if (beneficiaire && b.soin.beneficiaire_id !== beneficiaire) return false
+        const lignes = organisme ? b.lignes.filter((l) => l.r.organisme_id === organisme) : b.lignes
+        if (organisme && lignes.length === 0) return false
+        if (statut === 'attente' && !lignes.some((l) => estEnAttente(l.statut))) return false
+        if (statut === 'retard' && !lignes.some((l) => l.statut === 'retard')) return false
+        if (statut === 'regle' && lignes.some((l) => estEnAttente(l.statut))) return false
+        if (q) {
+          const texte = [b.soin.categorie, b.soin.praticien, b.soin.notes].join(' ').toLowerCase()
+          if (!texte.includes(q)) return false
+        }
+        return true
+      })
+      .sort((a, b) => b.soin.date_soin.localeCompare(a.soin.date_soin))
+  }, [d, beneficiaire, organisme, statut, recherche])
+
+  const parMois = useMemo(() => {
+    const groupes: { mois: string; bilans: BilanSoin[] }[] = []
+    for (const b of bilans) {
+      const m = b.soin.date_soin.slice(0, 7)
+      const g = groupes[groupes.length - 1]
+      if (g && g.mois === m) g.bilans.push(b)
+      else groupes.push({ mois: m, bilans: [b] })
+    }
+    return groupes
+  }, [bilans])
+
+  const total = bilans.reduce((t, b) => t + b.aRecevoir, 0)
+  const ben = (id: string) => d.beneficiaires.find((b) => b.id === id)
+  const org = (id: string) => d.organismes.find((o) => o.id === id)
+  const filtreActif = beneficiaire || organisme || statut || recherche
+
+  return (
+    <>
+      <EnTete titre="Soins" action={<Link className="bouton bouton-petit" to="/soins/nouveau">+ Ajouter</Link>} />
+
+      <div className="filtres">
+        <input type="search" placeholder="Rechercher (praticien, type…)" value={recherche} onChange={(e) => changer('q', e.target.value)} />
+        <div className="filtres-ligne">
+          <select value={beneficiaire} onChange={(e) => changer('beneficiaire', e.target.value)} aria-label="Personne">
+            <option value="">Toute la famille</option>
+            {d.beneficiaires.map((b) => <option key={b.id} value={b.id}>{b.prenom}</option>)}
+          </select>
+          <select value={organisme} onChange={(e) => changer('organisme', e.target.value)} aria-label="Organisme">
+            <option value="">Tous organismes</option>
+            {d.organismes.map((o) => <option key={o.id} value={o.id}>{o.nom}</option>)}
+          </select>
+          <select value={statut} onChange={(e) => changer('statut', e.target.value)} aria-label="Statut">
+            <option value="">Tous statuts</option>
+            <option value="attente">En attente</option>
+            <option value="retard">En retard</option>
+            <option value="regle">Réglés</option>
+          </select>
+        </div>
+        {filtreActif && (
+          <div className="filtres-resume">
+            {bilans.length} soin{bilans.length > 1 ? 's' : ''} · {formatEuros(total)} à recevoir
+            <button className="lien" onClick={() => setParams({}, { replace: true })}>Effacer les filtres</button>
+          </div>
+        )}
+      </div>
+
+      {d.soins.length === 0 ? (
+        <Vide titre="Aucun soin" texte="Ajoutez votre premier soin pour suivre ses remboursements." lien="/soins/nouveau" libelle="Ajouter un soin" />
+      ) : bilans.length === 0 ? (
+        <Vide titre="Aucun résultat" texte="Aucun soin ne correspond à ces filtres." />
+      ) : (
+        parMois.map((g) => (
+          <section key={g.mois} className="groupe">
+            <h3 className="groupe-titre">{formatMois(g.mois)}</h3>
+            <ul className="liste carte">
+              {g.bilans.map((b) => (
+                <li key={b.soin.id}>
+                  <Link to={`/soins/${b.soin.id}`} className="ligne">
+                    <Pastille beneficiaire={ben(b.soin.beneficiaire_id)} />
+                    <div className="ligne-texte">
+                      <strong>{b.soin.categorie}</strong>
+                      <small>
+                        {ben(b.soin.beneficiaire_id)?.prenom} · {formatDate(b.soin.date_soin)}
+                        {b.soin.praticien ? ` · ${b.soin.praticien}` : ''}
+                      </small>
+                      <span className="puces">
+                        {b.lignes.map((l) => (
+                          <span key={l.r.id} className={`puce puce-${l.statut}`} title={org(l.r.organisme_id)?.nom}>
+                            {org(l.r.organisme_id)?.nom}
+                          </span>
+                        ))}
+                      </span>
+                    </div>
+                    <div className="ligne-montant">
+                      <strong>{formatEuros(b.soin.montant_paye)}</strong>
+                      <Badge statut={b.statut} />
+                    </div>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))
+      )}
+    </>
+  )
+}

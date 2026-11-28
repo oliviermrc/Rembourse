@@ -1,0 +1,278 @@
+import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { Badge, Champ, Groupe, EnTete, Vide } from '../components/ui'
+import { arrondi, statutRemboursement } from '../lib/calculs'
+import { aujourdhuiIso, formatEuros, lireMontant, montantVersSaisie, nouvelId } from '../lib/format'
+import { useDonnees, useEtat } from '../store'
+import { CATEGORIES, type Remboursement, type Soin } from '../types'
+
+interface LigneSaisie {
+  id: string
+  organisme_id: string
+  attendu: string
+  recu: string
+  date_reception: string
+  tiers_payant: boolean
+}
+
+export default function SoinForm() {
+  const { id } = useParams()
+  const nav = useNavigate()
+  const d = useDonnees()
+  const { enregistrerSoin, supprimer } = useEtat()
+  const existant = id ? d.soins.find((s) => s.id === id) : undefined
+
+  const [beneficiaireId, setBeneficiaireId] = useState(existant?.beneficiaire_id ?? '')
+  const [date, setDate] = useState(existant?.date_soin ?? aujourdhuiIso())
+  const [categorie, setCategorie] = useState(existant?.categorie ?? CATEGORIES[0])
+  const [praticien, setPraticien] = useState(existant?.praticien ?? '')
+  const [montant, setMontant] = useState(montantVersSaisie(existant?.montant_paye ?? null))
+  const [notes, setNotes] = useState(existant?.notes ?? '')
+  const [lignes, setLignes] = useState<LigneSaisie[]>(() =>
+    existant
+      ? d.remboursements
+          .filter((r) => r.soin_id === existant.id)
+          .map((r) => ({
+            id: r.id,
+            organisme_id: r.organisme_id,
+            attendu: montantVersSaisie(r.montant_attendu),
+            recu: montantVersSaisie(r.montant_recu),
+            date_reception: r.date_reception ?? '',
+            tiers_payant: r.tiers_payant,
+          }))
+      : [],
+  )
+  const [enCours, setEnCours] = useState(false)
+  const [erreur, setErreur] = useState<string | null>(null)
+
+  // Nouveau soin : pré-remplir les organismes qui couvrent la personne choisie.
+  useEffect(() => {
+    if (existant || !beneficiaireId) return
+    setLignes(
+      d.couvertures
+        .filter((c) => c.beneficiaire_id === beneficiaireId)
+        .sort((a, b) => a.ordre - b.ordre)
+        .map((c) => ({ id: nouvelId(), organisme_id: c.organisme_id, attendu: '', recu: '', date_reception: '', tiers_payant: false })),
+    )
+  }, [beneficiaireId, existant, d.couvertures])
+
+  useEffect(() => {
+    if (!existant && !beneficiaireId && d.beneficiaires.length === 1) setBeneficiaireId(d.beneficiaires[0].id)
+  }, [existant, beneficiaireId, d.beneficiaires])
+
+  const montantPaye = lireMontant(montant) ?? 0
+  const totalAttendu = arrondi(lignes.reduce((t, l) => t + (lireMontant(l.attendu) ?? 0), 0))
+  const resteACharge = arrondi(montantPaye - totalAttendu)
+  const orgsDisponibles = useMemo(
+    () => d.organismes.filter((o) => !lignes.some((l) => l.organisme_id === o.id)),
+    [d.organismes, lignes],
+  )
+
+  if (id && !existant) return <Vide titre="Soin introuvable" texte="Il a peut-être été supprimé." lien="/soins" libelle="Retour aux soins" />
+  if (d.beneficiaires.length === 0)
+    return (
+      <>
+        <EnTete titre="Nouveau soin" retour />
+        <Vide titre="Personne dans la famille" texte="Ajoutez d’abord un membre de la famille." lien="/famille" libelle="Configurer la famille" />
+      </>
+    )
+
+  const majLigne = (i: number, champ: Partial<LigneSaisie>) =>
+    setLignes((ls) => ls.map((l, j) => (j === i ? { ...l, ...champ } : l)))
+
+  const toutRecu = (i: number) => {
+    const l = lignes[i]
+    majLigne(i, { recu: l.attendu || '0', date_reception: l.date_reception || aujourdhuiIso() })
+  }
+
+  async function valider(e: FormEvent) {
+    e.preventDefault()
+    setErreur(null)
+    const paye = lireMontant(montant)
+    if (paye === null || paye < 0) return setErreur('Indiquez le montant payé.')
+    if (!beneficiaireId) return setErreur('Choisissez la personne concernée.')
+    for (const l of lignes) {
+      if (l.attendu && lireMontant(l.attendu) === null) return setErreur('Un montant attendu est invalide.')
+      if (l.recu && lireMontant(l.recu) === null) return setErreur('Un montant reçu est invalide.')
+    }
+
+    const soin: Soin = {
+      id: existant?.id ?? nouvelId(),
+      foyer_id: d.foyerId,
+      beneficiaire_id: beneficiaireId,
+      date_soin: date,
+      categorie,
+      praticien: praticien.trim() || null,
+      montant_paye: paye,
+      notes: notes.trim() || null,
+    }
+    const remboursements: Remboursement[] = lignes.map((l) => {
+      const recu = l.tiers_payant ? null : lireMontant(l.recu)
+      return {
+        id: l.id,
+        foyer_id: d.foyerId,
+        soin_id: soin.id,
+        organisme_id: l.organisme_id,
+        montant_attendu: lireMontant(l.attendu) ?? 0,
+        montant_recu: recu,
+        date_reception: recu === null ? null : l.date_reception || aujourdhuiIso(),
+        tiers_payant: l.tiers_payant,
+      }
+    })
+
+    setEnCours(true)
+    try {
+      await enregistrerSoin(soin, remboursements)
+      if (existant) nav(-1)
+      else nav('/soins', { replace: true })
+    } catch (err) {
+      setErreur((err as Error).message)
+      setEnCours(false)
+    }
+  }
+
+  async function effacer() {
+    if (!existant || !confirm('Supprimer ce soin et ses remboursements ?')) return
+    setEnCours(true)
+    try {
+      await supprimer('soins', existant.id)
+      nav('/soins', { replace: true })
+    } catch (err) {
+      setErreur((err as Error).message)
+      setEnCours(false)
+    }
+  }
+
+  return (
+    <>
+      <EnTete titre={existant ? 'Modifier le soin' : 'Nouveau soin'} retour />
+      <form className="formulaire" onSubmit={valider}>
+        {erreur && <div className="alerte alerte-erreur">{erreur}</div>}
+
+        <section className="carte">
+          <Groupe libelle="Pour qui ?">
+            <div className="choix-personnes">
+              {d.beneficiaires.map((b) => (
+                <button
+                  type="button"
+                  key={b.id}
+                  className={'choix-personne' + (b.id === beneficiaireId ? ' actif' : '')}
+                  style={{ '--c': b.couleur } as CSSProperties}
+                  onClick={() => setBeneficiaireId(b.id)}
+                  aria-pressed={b.id === beneficiaireId}
+                >
+                  {b.prenom}
+                </button>
+              ))}
+            </div>
+          </Groupe>
+          <div className="deux-colonnes">
+            <Champ libelle="Date du soin">
+              <input type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
+            </Champ>
+            <Champ libelle="Montant payé (€)">
+              <input inputMode="decimal" required placeholder="0,00" value={montant} onChange={(e) => setMontant(e.target.value)} />
+            </Champ>
+          </div>
+          <Champ libelle="Type de soin">
+            <select value={categorie} onChange={(e) => setCategorie(e.target.value)}>
+              {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+            </select>
+          </Champ>
+          <Champ libelle="Praticien / établissement">
+            <input value={praticien} placeholder="Dr Dupont, pharmacie…" onChange={(e) => setPraticien(e.target.value)} />
+          </Champ>
+        </section>
+
+        <section className="carte">
+          <h2>Remboursements</h2>
+          {!beneficiaireId && <p className="discret">Choisissez d’abord la personne concernée.</p>}
+          {beneficiaireId && lignes.length === 0 && (
+            <p className="discret">Aucun organisme rattaché à cette personne. Ajoutez-en un ci-dessous ou dans Famille.</p>
+          )}
+          {lignes.map((l, i) => {
+            const o = d.organismes.find((x) => x.id === l.organisme_id)
+            const statut = statutRemboursement(
+              {
+                id: l.id, foyer_id: '', soin_id: '', organisme_id: l.organisme_id,
+                montant_attendu: lireMontant(l.attendu) ?? 0,
+                montant_recu: l.tiers_payant ? null : lireMontant(l.recu),
+                date_reception: null, tiers_payant: l.tiers_payant,
+              },
+              { date_soin: date },
+              o,
+            )
+            return (
+              <div key={l.id} className="bloc-remb">
+                <div className="bloc-remb-titre">
+                  <strong>{o?.nom ?? 'Organisme supprimé'}</strong>
+                  <Badge statut={statut} />
+                  <button type="button" className="bouton-icone" aria-label="Retirer" onClick={() => setLignes((ls) => ls.filter((_, j) => j !== i))}>✕</button>
+                </div>
+                <label className="case">
+                  <input type="checkbox" checked={l.tiers_payant} onChange={(e) => majLigne(i, { tiers_payant: e.target.checked })} />
+                  Tiers payant (payé directement au praticien)
+                </label>
+                <div className="deux-colonnes">
+                  <Champ libelle={l.tiers_payant ? 'Part prise en charge (€)' : 'Attendu (€)'}>
+                    <input inputMode="decimal" placeholder="0,00" value={l.attendu} onChange={(e) => majLigne(i, { attendu: e.target.value })} />
+                  </Champ>
+                  {!l.tiers_payant && (
+                    <Champ libelle="Reçu (€)">
+                      <input inputMode="decimal" placeholder="Pas encore" value={l.recu} onChange={(e) => majLigne(i, { recu: e.target.value })} />
+                    </Champ>
+                  )}
+                </div>
+                {!l.tiers_payant && (
+                  <div className="deux-colonnes aligne-bas">
+                    {l.recu ? (
+                      <Champ libelle="Reçu le">
+                        <input type="date" value={l.date_reception} onChange={(e) => majLigne(i, { date_reception: e.target.value })} />
+                      </Champ>
+                    ) : (
+                      <span />
+                    )}
+                    {!l.recu && (
+                      <button type="button" className="bouton bouton-petit" onClick={() => toutRecu(i)}>✓ Reçu en totalité</button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+          {orgsDisponibles.length > 0 && (
+            <select
+              className="ajout-org"
+              value=""
+              onChange={(e) =>
+                e.target.value &&
+                setLignes((ls) => [...ls, { id: nouvelId(), organisme_id: e.target.value, attendu: '', recu: '', date_reception: '', tiers_payant: false }])
+              }
+            >
+              <option value="">+ Ajouter un organisme…</option>
+              {orgsDisponibles.map((o) => <option key={o.id} value={o.id}>{o.nom}</option>)}
+            </select>
+          )}
+          {lignes.length > 0 && (
+            <dl className="bilan bilan-compact">
+              <div><dt>Total pris en charge</dt><dd>{formatEuros(totalAttendu)}</dd></div>
+              <div><dt>Reste à charge estimé</dt><dd className={resteACharge < 0 ? 'rouge' : ''}>{formatEuros(resteACharge)}</dd></div>
+            </dl>
+          )}
+          {resteACharge < 0 && <p className="champ-aide rouge">Le total attendu dépasse le montant payé.</p>}
+        </section>
+
+        <section className="carte">
+          <Champ libelle="Notes">
+            <textarea rows={2} value={notes} placeholder="N° de feuille de soins, détail…" onChange={(e) => setNotes(e.target.value)} />
+          </Champ>
+        </section>
+
+        <div className="actions-bas">
+          <button className="bouton bouton-plein" disabled={enCours}>{enCours ? 'Enregistrement…' : 'Enregistrer'}</button>
+          {existant && <button type="button" className="bouton bouton-danger" disabled={enCours} onClick={effacer}>Supprimer</button>}
+        </div>
+      </form>
+    </>
+  )
+}
