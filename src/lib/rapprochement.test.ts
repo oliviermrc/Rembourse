@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { devinerCategorie, rapprocher, trouverBeneficiaire, type LigneReleve } from './rapprochement'
+import { devinerCategorie, rapprocher, trouverBeneficiaire, trouverOrganisme, type LigneReleve } from './rapprochement'
 import type { Donnees, Remboursement } from '../types'
 
 const r = (p: Partial<Remboursement>): Remboursement => ({
@@ -9,7 +9,7 @@ const r = (p: Partial<Remboursement>): Remboursement => ({
 
 const ligne = (p: Partial<LigneReleve>): LigneReleve => ({
   date_soin: null, beneficiaire: null, acte: 'Consultation', praticien: null, montant_paye: null,
-  base_remboursement: null, montant_rembourse: null, date_paiement: null, paye_a: 'assure', ...p,
+  base_remboursement: null, montant_rembourse: null, date_paiement: null, paye_a: 'assure', organisme: 'CPAM', ...p,
 })
 
 function donnees(): Donnees {
@@ -59,11 +59,48 @@ describe('devinerCategorie', () => {
   })
 })
 
+describe('trouverOrganisme', () => {
+  const d = donnees()
+  it('reconnaît le nom renvoyé par l’analyse, même avec une casse différente', () => {
+    expect(trouverOrganisme('CPAM', d.organismes)).toBe('cpam')
+    expect(trouverOrganisme('mutuelle', d.organismes)).toBe('mut')
+    expect(trouverOrganisme('MSA', d.organismes)).toBeNull()
+    expect(trouverOrganisme(null, d.organismes)).toBeNull()
+  })
+})
+
 describe('rapprocher', () => {
+  it('traite un relevé de mutuelle qui montre aussi la part Sécu', () => {
+    const { propositions, organismesDetectes } = rapprocher(
+      {
+        remarques: '',
+        lignes: [
+          ligne({ date_soin: '2026-10-12', beneficiaire: 'Léa', acte: 'Dentaire', montant_paye: 120, montant_rembourse: 30, organisme: 'CPAM' }),
+          ligne({ date_soin: '2026-10-12', beneficiaire: 'Léa', acte: 'Dentaire', montant_paye: 120, montant_rembourse: 50, organisme: 'Mutuelle' }),
+        ],
+      },
+      donnees(),
+    )
+    // Le même soin est associé une fois pour chaque organisme.
+    expect(propositions.map((p) => [p.type, p.soin?.id, p.organismeId])).toEqual([
+      ['ajout_ligne', 's4', 'cpam'],
+      ['maj', 's4', 'mut'],
+    ])
+    expect(organismesDetectes.sort()).toEqual(['CPAM', 'Mutuelle'])
+  })
+
+  it('demande l’organisme quand il n’a pas été reconnu, puis rapproche une fois choisi', () => {
+    const analyse = { remarques: '', lignes: [ligne({ date_soin: '2026-10-05', beneficiaire: 'Léa', montant_paye: 30, montant_rembourse: 18.5, organisme: null })] }
+    const avant = rapprocher(analyse, donnees())
+    expect(avant.propositions[0]).toMatchObject({ type: 'nouveau', organismeId: null })
+    const apres = rapprocher(analyse, donnees(), { 0: 'cpam' })
+    expect(apres.propositions[0]).toMatchObject({ type: 'maj', organismeId: 'cpam' })
+    expect(apres.propositions[0].soin?.id).toBe('s1')
+  })
+
   it('associe les lignes aux soins et propose la bonne action', () => {
     const { propositions, absents } = rapprocher(
       {
-        organisme_detecte: 'CPAM',
         remarques: '',
         lignes: [
           // Même date, même personne, montant attendu : à marquer reçu.
@@ -76,7 +113,6 @@ describe('rapprocher', () => {
           ligne({ date_soin: '2026-10-15', beneficiaire: 'Hélène', acte: 'Radiographie', montant_paye: 25, montant_rembourse: 17.5 }),
         ],
       },
-      'cpam',
       donnees(),
     )
     expect(propositions.map((p) => p.type)).toEqual(['maj', 'deja', 'ajout_ligne', 'nouveau'])
@@ -89,8 +125,7 @@ describe('rapprocher', () => {
 
   it('signale les attendus absents du relevé sur sa période', () => {
     const { propositions, absents } = rapprocher(
-      { organisme_detecte: null, remarques: '', lignes: [ligne({ date_soin: '2026-10-01', beneficiaire: 'Hugo', montant_rembourse: 5 }), ligne({ date_soin: '2026-10-25', beneficiaire: 'Léa', montant_rembourse: 7 })] },
-      'cpam',
+      { remarques: '', lignes: [ligne({ date_soin: '2026-10-01', beneficiaire: 'Hugo', montant_rembourse: 5 }), ligne({ date_soin: '2026-10-25', beneficiaire: 'Léa', montant_rembourse: 7 })] },
       donnees(),
     )
     expect(propositions.every((p) => p.type === 'nouveau')).toBe(true)
@@ -99,8 +134,7 @@ describe('rapprocher', () => {
 
   it('refuse une correspondance trop éloignée en date', () => {
     const { propositions } = rapprocher(
-      { organisme_detecte: null, remarques: '', lignes: [ligne({ date_soin: '2026-10-15', beneficiaire: 'Léa', montant_paye: 30, montant_rembourse: 18.5 })] },
-      'cpam',
+      { remarques: '', lignes: [ligne({ date_soin: '2026-10-15', beneficiaire: 'Léa', montant_paye: 30, montant_rembourse: 18.5 })] },
       donnees(),
     )
     expect(propositions[0].type).toBe('nouveau')

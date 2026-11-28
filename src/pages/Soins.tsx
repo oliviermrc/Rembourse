@@ -53,7 +53,11 @@ export default function Soins() {
     return groupes
   }, [bilans])
 
-  const total = bilans.reduce((t, b) => t + b.aRecevoir, 0)
+  const somme = (liste: BilanSoin[]) => ({
+    paye: liste.reduce((t, b) => t + b.soin.montant_paye, 0),
+    reste: liste.reduce((t, b) => t + b.resteACharge, 0),
+  })
+  const total = somme(bilans)
   const ben = (id: string) => d.beneficiaires.find((b) => b.id === id)
   const org = (id: string) => d.organismes.find((o) => o.id === id)
   const filtreActif = beneficiaire || organisme || statut || recherche
@@ -90,7 +94,7 @@ export default function Soins() {
         </div>
         {filtreActif && (
           <div className="filtres-resume">
-            {bilans.length} soin{bilans.length > 1 ? 's' : ''} · {formatEuros(total)} à recevoir
+            {bilans.length} soin{bilans.length > 1 ? 's' : ''} · payé {formatEuros(total.paye)} · reste à charge {formatEuros(total.reste)}
             <button className="lien" onClick={() => setParams({}, { replace: true })}>Effacer les filtres</button>
           </div>
         )}
@@ -103,7 +107,12 @@ export default function Soins() {
       ) : (
         parMois.map((g) => (
           <section key={g.mois} className="groupe">
-            <h3 className="groupe-titre">{formatMois(g.mois)}</h3>
+            <h3 className="groupe-titre">
+              <span>{formatMois(g.mois)}</span>
+              <span className="groupe-totaux">
+                payé {formatEuros(somme(g.bilans).paye)} · reste {formatEuros(somme(g.bilans).reste)}
+              </span>
+            </h3>
             <ul className="liste carte">
               {g.bilans.map((b) => (
                 <li key={b.soin.id}>
@@ -116,6 +125,7 @@ export default function Soins() {
                         {b.soin.praticien ? ` · ${b.soin.praticien}` : ''}
                       </small>
                       <span className="puces">
+                        <Badge statut={b.statut} />
                         {b.lignes.map((l) => (
                           <span key={l.r.id} className={`puce puce-${l.statut}`} title={org(l.r.organisme_id)?.nom}>
                             {org(l.r.organisme_id)?.nom}
@@ -123,9 +133,15 @@ export default function Soins() {
                         ))}
                       </span>
                     </div>
-                    <div className="ligne-montant">
-                      <strong>{formatEuros(b.soin.montant_paye)}</strong>
-                      <Badge statut={b.statut} />
+                    <div className="montants-soin">
+                      <div>
+                        <small>Payé</small>
+                        <strong>{formatEuros(b.soin.montant_paye)}</strong>
+                      </div>
+                      <div className={b.resteACharge > 0.005 ? 'reste-du' : 'reste-solde'}>
+                        <small>Reste à charge</small>
+                        <strong>{formatEuros(b.resteACharge)}</strong>
+                      </div>
                     </div>
                   </Link>
                 </li>

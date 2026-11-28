@@ -1,13 +1,13 @@
 import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Champ, EnTete } from '../components/ui'
+import { EnTete } from '../components/ui'
 import { api } from '../data'
 import type { ImageReleve } from '../data/api'
 import { preparerFichier } from '../lib/images'
 import { aujourdhuiIso, formatDate, formatEuros, nouvelId } from '../lib/format'
-import { devinerCategorie, rapprocher, type Proposition, type Rapprochement, type ResultatAnalyse } from '../lib/rapprochement'
+import { devinerCategorie, normaliser, rapprocher, type Proposition, type Rapprochement, type ResultatAnalyse } from '../lib/rapprochement'
 import { useDonnees, useEtat } from '../store'
-import type { Remboursement, Soin } from '../types'
+import type { Donnees, Remboursement, Soin } from '../types'
 
 const MAX_IMAGES = 6
 
@@ -28,23 +28,27 @@ const LIBELLES: Record<Proposition['type'], string> = {
 export default function Import() {
   const d = useDonnees()
   const { recharger } = useEtat()
-  const [organismeId, setOrganismeId] = useState('')
   const [captures, setCaptures] = useState<Capture[]>([])
   const [etape, setEtape] = useState<'choix' | 'analyse' | 'resultats' | 'termine'>('choix')
   const [erreur, setErreur] = useState<string | null>(null)
   const [analyse, setAnalyse] = useState<ResultatAnalyse | null>(null)
   const [selection, setSelection] = useState<Set<number>>(new Set())
   const [beneficiairesChoisis, setBeneficiairesChoisis] = useState<Record<number, string>>({})
+  const [organismesChoisis, setOrganismesChoisis] = useState<Record<number, string>>({})
+  // Données figées au moment de l'analyse : enregistrer les changements ne doit pas relancer le rapprochement.
+  const [instantane, setInstantane] = useState<Donnees | null>(null)
   const [nbAppliquees, setNbAppliquees] = useState(0)
   const [enregistrement, setEnregistrement] = useState(false)
   const entree = useRef<HTMLInputElement>(null)
 
-  const organisme = d.organismes.find((o) => o.id === organismeId)
   const resultat: Rapprochement | null = useMemo(
-    () => (analyse && organismeId ? rapprocher(analyse, organismeId, d) : null),
-    // Figé sur les données au moment de l'analyse : l'application des changements ne doit pas le recalculer.
-    [analyse, organismeId], // eslint-disable-line react-hooks/exhaustive-deps
+    () => (analyse && instantane ? rapprocher(analyse, instantane, organismesChoisis) : null),
+    [analyse, instantane, organismesChoisis],
   )
+  const nomOrganisme = (id: string | null | undefined) => d.organismes.find((o) => o.id === id)?.nom ?? '?'
+  /** Une ligne ne peut être appliquée que si l'organisme et, pour un nouveau soin, la personne sont connus. */
+  const applicable = (p: Proposition, i: number) =>
+    p.type !== 'deja' && !!p.organismeId && (p.type !== 'nouveau' || !!(beneficiairesChoisis[i] ?? p.beneficiaireId))
 
   async function ajouterFichiers(fichiers: FileList | null) {
     if (!fichiers) return
@@ -62,19 +66,27 @@ export default function Import() {
   }
 
   async function analyser() {
-    if (!organisme || captures.length === 0) return
+    if (captures.length === 0) return
+    if (d.organismes.length === 0) {
+      setErreur('Ajoutez d’abord vos caisses et mutuelles dans l’écran Famille.')
+      return
+    }
     setErreur(null)
     setEtape('analyse')
     try {
       const res = await api.analyserReleve(
         captures.map((c) => c.image),
-        organisme.nom,
+        d.organismes.map((o) => o.nom),
         d.beneficiaires.map((b) => b.prenom),
       )
-      const r = rapprocher(res, organisme.id, d)
+      const r = rapprocher(res, d)
+      setInstantane(d)
       setAnalyse(res)
-      setSelection(new Set(r.propositions.flatMap((p, i) => (p.type === 'deja' || (p.type === 'nouveau' && !p.beneficiaireId) ? [] : [i]))))
+      setOrganismesChoisis({})
       setBeneficiairesChoisis({})
+      setSelection(
+        new Set(r.propositions.flatMap((p, i) => (p.type !== 'deja' && p.organismeId && (p.type !== 'nouveau' || p.beneficiaireId) ? [i] : []))),
+      )
       setEtape('resultats')
     } catch (e) {
       setErreur((e as Error).message)
@@ -92,10 +104,11 @@ export default function Import() {
   }
 
   async function appliquer() {
-    if (!resultat || !organisme) return
+    if (!resultat) return
     setErreur(null)
     const parSoin = new Map<string, { soin: Soin; lignes: Remboursement[] }>()
-    const nouveaux: { soin: Soin; lignes: Remboursement[] }[] = []
+    // Nouveaux soins regroupés : la part Sécu et la part mutuelle d'un même acte donnent un seul soin.
+    const nouveaux = new Map<string, { soin: Soin; lignes: Remboursement[] }>()
     const lignesDe = (soin: Soin) => {
       let e = parSoin.get(soin.id)
       if (!e) {
@@ -108,6 +121,8 @@ export default function Import() {
     for (const i of selection) {
       const p = resultat.propositions[i]
       const l = p.ligne
+      const organismeId = p.organismeId
+      if (!organismeId || !applicable(p, i)) continue
       const montant = l.montant_rembourse ?? 0
       const tiersPayant = l.paye_a === 'professionnel'
       const valeurs = tiersPayant
@@ -116,41 +131,47 @@ export default function Import() {
 
       if ((p.type === 'maj' || p.type === 'ajout_ligne') && p.soin) {
         const lignes = lignesDe(p.soin)
-        const existante = lignes.find((r) => r.organisme_id === organisme.id)
+        const existante = lignes.find((r) => r.organisme_id === organismeId)
         if (existante) Object.assign(existante, valeurs)
         else
           lignes.push({
-            id: nouvelId(), foyer_id: d.foyerId, soin_id: p.soin.id, organisme_id: organisme.id,
+            id: nouvelId(), foyer_id: d.foyerId, soin_id: p.soin.id, organisme_id: organismeId,
             montant_attendu: montant, ...valeurs,
           })
       } else if (p.type === 'nouveau') {
-        const beneficiaireId = beneficiairesChoisis[i] ?? p.beneficiaireId
-        if (!beneficiaireId) continue
-        const soin: Soin = {
-          id: nouvelId(),
-          foyer_id: d.foyerId,
-          beneficiaire_id: beneficiaireId,
-          date_soin: l.date_soin ?? aujourdhuiIso(),
-          categorie: devinerCategorie(l.acte),
-          praticien: l.praticien,
-          montant_paye: l.montant_paye ?? montant,
-          notes: `Importé d’un relevé ${organisme.nom} (${l.acte})`,
+        const beneficiaireId = (beneficiairesChoisis[i] ?? p.beneficiaireId)!
+        const date = l.date_soin ?? aujourdhuiIso()
+        const cle = [beneficiaireId, date, l.montant_paye ?? '', normaliser(l.acte)].join('|')
+        let groupe = nouveaux.get(cle)
+        if (!groupe) {
+          groupe = {
+            soin: {
+              id: nouvelId(),
+              foyer_id: d.foyerId,
+              beneficiaire_id: beneficiaireId,
+              date_soin: date,
+              categorie: devinerCategorie(l.acte),
+              praticien: l.praticien,
+              montant_paye: l.montant_paye ?? montant,
+              notes: `Importé d’un relevé (${l.acte})`,
+            },
+            lignes: [],
+          }
+          nouveaux.set(cle, groupe)
         }
-        nouveaux.push({
-          soin,
-          lignes: [{
-            id: nouvelId(), foyer_id: d.foyerId, soin_id: soin.id, organisme_id: organisme.id,
+        if (!groupe.lignes.some((r) => r.organisme_id === organismeId))
+          groupe.lignes.push({
+            id: nouvelId(), foyer_id: d.foyerId, soin_id: groupe.soin.id, organisme_id: organismeId,
             montant_attendu: montant, ...valeurs,
-          }],
-        })
+          })
       }
     }
 
     setEnregistrement(true)
     try {
-      for (const { soin, lignes } of [...parSoin.values(), ...nouveaux]) await api.enregistrerSoin(soin, lignes)
+      for (const { soin, lignes } of [...parSoin.values(), ...nouveaux.values()]) await api.enregistrerSoin(soin, lignes)
       await recharger()
-      setNbAppliquees(parSoin.size + nouveaux.length)
+      setNbAppliquees(parSoin.size + nouveaux.size)
       setEtape('termine')
     } catch (e) {
       setErreur((e as Error).message)
@@ -160,12 +181,7 @@ export default function Import() {
   }
 
   const prenom = (id: string | null | undefined) => d.beneficiaires.find((b) => b.id === id)?.prenom ?? '?'
-  const nbSelection = resultat
-    ? [...selection].filter((i) => {
-        const p = resultat.propositions[i]
-        return p.type !== 'nouveau' || beneficiairesChoisis[i] || p.beneficiaireId
-      }).length
-    : 0
+  const nbSelection = resultat ? [...selection].filter((i) => applicable(resultat.propositions[i], i)).length : 0
 
   if (etape === 'termine') {
     return (
@@ -173,7 +189,7 @@ export default function Import() {
         <EnTete titre="Relevé importé" retour />
         <div className="vide">
           <strong>✓ {nbAppliquees} soin{nbAppliquees > 1 ? 's' : ''} mis à jour</strong>
-          <p>Les remboursements du relevé {organisme?.nom} ont été enregistrés.</p>
+          <p>Les remboursements du relevé ont été enregistrés.</p>
           <Link className="bouton bouton-plein" to="/soins">Voir les soins</Link>
           <button className="lien" onClick={() => { setCaptures([]); setAnalyse(null); setEtape('choix') }}>Importer un autre relevé</button>
         </div>
@@ -190,14 +206,8 @@ export default function Import() {
         <>
           <section className="carte formulaire">
             <p className="discret">
-              Ajoutez des captures d’écran ou les PDF d’un décompte Ameli ou d’un relevé de mutuelle (6 fichiers maximum, PDF de 5 Mo maximum). L’appli lit chaque ligne et la compare à vos soins.
+              Ajoutez des captures d’écran ou les PDF d’un décompte Ameli ou d’un relevé de mutuelle (6 fichiers maximum, PDF de 5 Mo maximum). L’appli reconnaît l’organisme, lit chaque ligne et la compare à vos soins.
             </p>
-            <Champ libelle="Relevé émis par">
-              <select value={organismeId} onChange={(e) => setOrganismeId(e.target.value)} disabled={etape === 'analyse'}>
-                <option value="">Choisir l’organisme…</option>
-                {d.organismes.map((o) => <option key={o.id} value={o.id}>{o.nom}</option>)}
-              </select>
-            </Champ>
 
             <div className="vignettes">
               {captures.map((c) => (
@@ -221,7 +231,7 @@ export default function Import() {
             </div>
             <input ref={entree} type="file" accept="image/*,application/pdf,.pdf" multiple hidden onChange={(e) => ajouterFichiers(e.target.files)} />
 
-            <button className="bouton bouton-plein" disabled={!organisme || captures.length === 0 || etape === 'analyse'} onClick={analyser}>
+            <button className="bouton bouton-plein" disabled={captures.length === 0 || etape === 'analyse'} onClick={analyser}>
               {etape === 'analyse' ? <><span className="spinner spinner-clair" /> Analyse en cours…</> : 'Analyser le relevé'}
             </button>
             {etape === 'analyse' && <p className="discret centre">Comptez 20 à 60 secondes.</p>}
@@ -238,9 +248,14 @@ export default function Import() {
         <>
           <section className="carte">
             <div className="carte-titre">
-              <h2>{organisme?.nom}</h2>
+              <h2>Résultat de l’analyse</h2>
               <button className="lien" onClick={() => setEtape('choix')}>Modifier</button>
             </div>
+            <p className="discret">
+              {resultat.organismesDetectes.length > 0
+                ? `Organisme${resultat.organismesDetectes.length > 1 ? 's' : ''} reconnu${resultat.organismesDetectes.length > 1 ? 's' : ''} : ${resultat.organismesDetectes.join(', ')}`
+                : 'Organisme non reconnu : précisez-le sur chaque ligne.'}
+            </p>
             <div className="compteurs">
               {(['maj', 'ajout_ligne', 'nouveau', 'deja'] as const).map((t) => {
                 const n = resultat.propositions.filter((p) => p.type === t).length
@@ -259,7 +274,7 @@ export default function Import() {
             return (
               <section key={i} className={`carte proposition proposition-${p.type}` + (coche ? ' cochee' : '')}>
                 <label className="proposition-tete">
-                  <input type="checkbox" checked={coche} disabled={p.type === 'deja'} onChange={() => basculer(i)} />
+                  <input type="checkbox" checked={coche} disabled={!applicable(p, i)} onChange={() => basculer(i)} />
                   <div className="ligne-texte">
                     <strong>{l.acte}</strong>
                     <small>
@@ -272,10 +287,31 @@ export default function Import() {
                   </div>
                 </label>
                 <div className="proposition-action">
+                  {p.organismeId && <span className="badge badge-organisme">{nomOrganisme(p.organismeId)}</span>}
                   <span className={`badge badge-prop-${p.type}`}>{LIBELLES[p.type]}</span>
                   {p.ambigu && <span className="badge badge-partiel">À vérifier</span>}
                   {l.paye_a === 'professionnel' && <span className="badge badge-tiers_payant">Tiers payant</span>}
                 </div>
+                {!p.organismeId && (
+                  <div className="proposition-detail">
+                    <select
+                      value={organismesChoisis[i] ?? ''}
+                      onChange={(e) => {
+                        const id = e.target.value
+                        setOrganismesChoisis((o) => {
+                          const n = { ...o }
+                          if (id) n[i] = id
+                          else delete n[i]
+                          return n
+                        })
+                        if (id) setSelection((s) => new Set(s).add(i))
+                      }}
+                    >
+                      <option value="">Quel organisme a payé ? (obligatoire)</option>
+                      {d.organismes.map((o) => <option key={o.id} value={o.id}>{o.nom}</option>)}
+                    </select>
+                  </div>
+                )}
                 {p.soin && (
                   <p className="proposition-detail">
                     {p.type === 'deja' ? 'Correspond à ' : p.type === 'ajout_ligne' ? 'Ajouter ce remboursement au soin ' : 'Soin : '}
@@ -287,7 +323,7 @@ export default function Import() {
                     )}
                   </p>
                 )}
-                {p.type === 'nouveau' && (
+                {p.type === 'nouveau' && p.organismeId && (
                   <div className="proposition-detail">
                     <p className="discret">Aucun soin correspondant : il sera créé ({devinerCategorie(l.acte)}).</p>
                     {!p.beneficiaireId && (
@@ -311,14 +347,14 @@ export default function Import() {
           {resultat.absents.length > 0 && (
             <section className="carte">
               <h2>Attendus mais absents de ce relevé</h2>
-              <p className="discret">Soins de la période couverte pour lesquels {organisme?.nom} n’a encore rien versé.</p>
+              <p className="discret">Soins de la période couverte pour lesquels l’organisme n’a encore rien versé.</p>
               <ul className="liste">
                 {resultat.absents.map(({ soin, remboursement }) => (
                   <li key={remboursement.id}>
                     <Link to={`/soins/${soin.id}`} className="ligne">
                       <div className="ligne-texte">
                         <strong>{soin.categorie}</strong>
-                        <small>{prenom(soin.beneficiaire_id)} · {formatDate(soin.date_soin)}</small>
+                        <small>{prenom(soin.beneficiaire_id)} · {formatDate(soin.date_soin)} · {nomOrganisme(remboursement.organisme_id)}</small>
                       </div>
                       <div className="ligne-montant">
                         <strong>{formatEuros(remboursement.montant_attendu)}</strong>

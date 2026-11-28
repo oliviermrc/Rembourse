@@ -369,3 +369,16 @@ input[type='date'] { -webkit-appearance: none; appearance: none; }
 .vignette-pdf span { background: var(--rouge); color: #fff; font-weight: 700; font-size: 0.8rem; padding: 4px 8px; border-radius: 6px; }
 .vignette-pdf small { font-size: 0.7rem; color: var(--texte-2); word-break: break-all; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .discret-dd { color: var(--texte-2); font-weight: 500 !important; }
+.badge-organisme { background: var(--accent-doux); color: var(--accent); }
+
+/* ── Montants dans la liste des soins ───────────────────── */
+.groupe-titre { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.groupe-totaux { font-weight: 500; font-size: 0.78rem; font-variant-numeric: tabular-nums; }
+.montants-soin { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; text-align: right; }
+.montants-soin div { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; }
+.montants-soin small { font-size: 0.68rem; color: var(--texte-2); text-transform: uppercase; letter-spacing: 0.03em; }
+.montants-soin strong { font-variant-numeric: tabular-nums; font-size: 0.95rem; }
+.reste-du strong { color: var(--rouge); }
+.reste-solde strong { color: var(--vert); }
+.puces .badge { font-size: 0.68rem; padding: 1px 6px; }
+.groupe .ligne-texte strong { white-space: normal; }

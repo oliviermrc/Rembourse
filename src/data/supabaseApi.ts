@@ -123,8 +123,8 @@ export function creerApiSupabase(url: string, cle: string): Api {
       if (remboursements.length > 0) verifier(await sb.from('remboursements').upsert(remboursements))
     },
 
-    async analyserReleve(images, organisme, prenoms) {
-      const { data, error } = await sb.functions.invoke('analyser-releve', { body: { images, organisme, prenoms } })
+    async analyserReleve(images, organismes, prenoms) {
+      const { data, error } = await sb.functions.invoke('analyser-releve', { body: { images, organismes, prenoms } })
       if (error) {
         // Le message utile est dans le corps de la réponse d'erreur de la fonction.
         let detail: string | null = null
@@ -136,6 +136,8 @@ export function creerApiSupabase(url: string, cle: string): Api {
             /* corps illisible */
           }
         }
+        if (detail?.startsWith('Requête invalide'))
+          detail = 'La fonction « analyser-releve » de Supabase n’est pas à jour : recollez-y la dernière version du code.'
         if (!detail && /not found|404/i.test(error.message))
           detail = "La fonction « analyser-releve » n'est pas encore déployée dans Supabase."
         throw new Error(detail ?? traduireErreur(error.message))

@@ -1,4 +1,4 @@
-import type { Beneficiaire, Donnees, Remboursement, Soin } from '../types'
+import type { Beneficiaire, Donnees, Organisme, Remboursement, Soin } from '../types'
 import { CATEGORIES } from '../types'
 import { joursEntre } from './calculs'
 
@@ -13,10 +13,11 @@ export interface LigneReleve {
   montant_rembourse: number | null
   date_paiement: string | null
   paye_a: 'assure' | 'professionnel' | null
+  /** Organisme payeur de cette ligne, tel que reconnu sur le relevé (nom de la liste fournie). */
+  organisme: string | null
 }
 
 export interface ResultatAnalyse {
-  organisme_detecte: string | null
   lignes: LigneReleve[]
   remarques: string
 }
@@ -29,6 +30,8 @@ export interface Proposition {
   soin?: Soin
   remboursement?: Remboursement
   beneficiaireId: string | null
+  /** Organisme payeur reconnu ; null s'il faut le préciser à la main. */
+  organismeId: string | null
   /** Plusieurs soins correspondaient aussi bien : à vérifier. */
   ambigu: boolean
 }
@@ -37,6 +40,8 @@ export interface Rapprochement {
   propositions: Proposition[]
   /** Remboursements attendus de cet organisme, sur la période du relevé, absents du relevé. */
   absents: { soin: Soin; remboursement: Remboursement }[]
+  /** Organismes reconnus sur le relevé. */
+  organismesDetectes: string[]
 }
 
 const TOLERANCE_JOURS = 3
@@ -57,6 +62,18 @@ export function trouverBeneficiaire(nom: string | null, beneficiaires: Beneficia
   const partiel = beneficiaires.filter((b) => {
     const p = normaliser(b.prenom)
     return p.length >= 3 && (n.includes(p) || p.includes(n))
+  })
+  return partiel.length === 1 ? partiel[0].id : null
+}
+
+export function trouverOrganisme(nom: string | null, organismes: Organisme[]): string | null {
+  if (!nom) return null
+  const n = normaliser(nom)
+  const exact = organismes.filter((o) => normaliser(o.nom) === n)
+  if (exact.length === 1) return exact[0].id
+  const partiel = organismes.filter((o) => {
+    const on = normaliser(o.nom)
+    return on.includes(n) || n.includes(on)
   })
   return partiel.length === 1 ? partiel[0].id : null
 }
@@ -83,12 +100,18 @@ export function devinerCategorie(acte: string): string {
 
 /**
  * Associe chaque ligne du relevé à un soin existant (même personne, date proche, montants cohérents)
- * et en déduit l'action à proposer. Chaque soin n'est associé qu'à une seule ligne.
+ * et en déduit l'action à proposer. Chaque soin n'est associé qu'à une ligne par organisme.
  */
-export function rapprocher(analyse: ResultatAnalyse, organismeId: string, d: Donnees): Rapprochement {
+export function rapprocher(
+  analyse: ResultatAnalyse,
+  d: Donnees,
+  /** Organisme choisi à la main pour les lignes où il n'a pas été reconnu (clé : index de la ligne). */
+  organismesChoisis: Record<number, string> = {},
+): Rapprochement {
   const candidatsParLigne = analyse.lignes.map((ligne, index) => {
     const beneficiaireId = trouverBeneficiaire(ligne.beneficiaire, d.beneficiaires)
-    const candidats = d.soins
+    const organismeId = organismesChoisis[index] ?? trouverOrganisme(ligne.organisme, d.organismes)
+    const candidats = (organismeId ? d.soins : [])
       .filter((s) => !beneficiaireId || s.beneficiaire_id === beneficiaireId)
       .map((soin) => {
         const remb = d.remboursements.find((r) => r.soin_id === soin.id && r.organisme_id === organismeId)
@@ -109,22 +132,23 @@ export function rapprocher(analyse: ResultatAnalyse, organismeId: string, d: Don
       })
       .filter((c): c is { soin: Soin; remb: Remboursement | undefined; score: number } => c !== null)
       .sort((a, b) => b.score - a.score)
-    return { ligne, index, beneficiaireId, candidats }
+    return { ligne, index, beneficiaireId, organismeId, candidats }
   })
 
   // Attribution gloutonne : les correspondances les plus sûres d'abord.
   const ordre = [...candidatsParLigne].sort((a, b) => (b.candidats[0]?.score ?? 0) - (a.candidats[0]?.score ?? 0))
+  // Un soin peut apparaître une fois par organisme (part Sécu et part mutuelle sur le même relevé).
   const soinsPris = new Set<string>()
   const propositions: Proposition[] = new Array(analyse.lignes.length)
 
-  for (const { ligne, index, beneficiaireId, candidats } of ordre) {
-    const libres = candidats.filter((c) => !soinsPris.has(c.soin.id))
+  for (const { ligne, index, beneficiaireId, organismeId, candidats } of ordre) {
+    const libres = candidats.filter((c) => !soinsPris.has(`${c.soin.id}|${organismeId}`))
     const choix = libres[0]
     if (!choix) {
-      propositions[index] = { ligne, type: 'nouveau', beneficiaireId, ambigu: false }
+      propositions[index] = { ligne, type: 'nouveau', beneficiaireId, organismeId, ambigu: false }
       continue
     }
-    soinsPris.add(choix.soin.id)
+    soinsPris.add(`${choix.soin.id}|${organismeId}`)
     const ambigu = libres.length > 1 && libres[1].score === choix.score
     const r = choix.remb
     let type: TypeProposition
@@ -134,23 +158,36 @@ export function rapprocher(analyse: ResultatAnalyse, organismeId: string, d: Don
     else type = 'maj'
     propositions[index] = {
       ligne, type, soin: choix.soin, remboursement: r,
-      beneficiaireId: beneficiaireId ?? choix.soin.beneficiaire_id, ambigu,
+      beneficiaireId: beneficiaireId ?? choix.soin.beneficiaire_id, organismeId, ambigu,
     }
   }
 
-  // Attendus absents du relevé, sur la période couverte par ses lignes.
-  const dates = analyse.lignes.map((l) => l.date_soin).filter((x): x is string => !!x).sort()
+  // Pour chaque organisme du relevé : remboursements attendus sur sa période, absents du relevé.
   const absents: Rapprochement['absents'] = []
-  if (dates.length > 0) {
+  const parOrganisme = new Map<string, string[]>()
+  for (const p of propositions) {
+    if (!p.organismeId) continue
+    const dates = parOrganisme.get(p.organismeId) ?? []
+    if (p.ligne.date_soin) dates.push(p.ligne.date_soin)
+    parOrganisme.set(p.organismeId, dates)
+  }
+  const soinsVus = new Set(propositions.filter((p) => p.soin).map((p) => `${p.soin!.id}|${p.organismeId}`))
+  for (const [orgId, dates] of parOrganisme) {
+    if (dates.length === 0) continue
+    dates.sort()
     const debut = dates[0]
     const fin = dates[dates.length - 1]
     for (const r of d.remboursements) {
-      if (r.organisme_id !== organismeId || r.tiers_payant || r.montant_recu !== null) continue
+      if (r.organisme_id !== orgId || r.tiers_payant || r.montant_recu !== null) continue
       const soin = d.soins.find((s) => s.id === r.soin_id)
-      if (!soin || soinsPris.has(soin.id) || soin.date_soin < debut || soin.date_soin > fin) continue
+      if (!soin || soinsVus.has(`${soin.id}|${orgId}`) || soin.date_soin < debut || soin.date_soin > fin) continue
       absents.push({ soin, remboursement: r })
     }
   }
 
-  return { propositions, absents }
+  const organismesDetectes = [...parOrganisme.keys()]
+    .map((id) => d.organismes.find((o) => o.id === id)?.nom)
+    .filter((n): n is string => !!n)
+
+  return { propositions, absents, organismesDetectes }
 }

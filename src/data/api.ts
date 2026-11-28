@@ -36,6 +36,6 @@ export interface Api {
   /** Enregistre un soin et remplace l'ensemble de ses lignes de remboursement. */
   enregistrerSoin(soin: Soin, remboursements: Remboursement[]): Promise<void>
 
-  /** Lit des captures ou PDF de relevé (Sécu ou mutuelle) et renvoie les lignes extraites. */
-  analyserReleve(images: ImageReleve[], organisme: string, prenoms: string[]): Promise<ResultatAnalyse>
+  /** Lit des captures ou PDF de relevé et renvoie les lignes extraites, avec l'organisme payeur de chacune. */
+  analyserReleve(images: ImageReleve[], organismes: string[], prenoms: string[]): Promise<ResultatAnalyse>
 }

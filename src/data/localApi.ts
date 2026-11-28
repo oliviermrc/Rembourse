@@ -146,12 +146,13 @@ export function creerApiLocale(): Api {
       sauver()
     },
 
-    /** Simulation : fabrique un relevé plausible à partir des données de démo (aucune image n'est lue). */
-    async analyserReleve(_images, organisme, prenoms) {
+    /** Simulation : fabrique un relevé plausible à partir des données de démo (aucun fichier n'est lu). */
+    async analyserReleve(_images, organismes, prenoms) {
       await new Promise((r) => setTimeout(r, 1200))
-      const d = Object.values(etat.donnees).find((x) => x.organismes.some((o) => o.nom === organisme))
-      const org = d?.organismes.find((o) => o.nom === organisme)
-      if (!d || !org) return { organisme_detecte: organisme, lignes: [], remarques: 'Démo : organisme inconnu.' }
+      const d = Object.values(etat.donnees).find((x) => x.organismes.some((o) => organismes.includes(o.nom)))
+      if (!d) return { lignes: [], remarques: 'Démo : aucun organisme connu.' }
+      // On simule un relevé de la CPAM (ou du premier organisme) : ses remboursements encore attendus.
+      const org = d.organismes.find((o) => o.type === 'obligatoire') ?? d.organismes[0]
       const attendus = d.remboursements.filter((r) => r.organisme_id === org.id && r.montant_recu === null && !r.tiers_payant)
       const lignes: ResultatAnalyse['lignes'] = attendus.slice(0, 3).map((r, i) => {
         const soin = d.soins.find((s) => s.id === r.soin_id)!
@@ -167,6 +168,7 @@ export function creerApiLocale(): Api {
           montant_rembourse: i === 1 ? Math.round(r.montant_attendu * 80) / 100 : r.montant_attendu,
           date_paiement: soin.date_soin,
           paye_a: 'assure',
+          organisme: org.nom,
         }
       })
       lignes.push({
@@ -179,8 +181,9 @@ export function creerApiLocale(): Api {
         montant_rembourse: 11.04,
         date_paiement: null,
         paye_a: 'professionnel',
+        organisme: org.nom,
       })
-      return { organisme_detecte: organisme, lignes, remarques: 'Démo : relevé simulé, les fichiers ne sont pas lus.' }
+      return { lignes, remarques: 'Démo : relevé simulé, les fichiers ne sont pas lus.' }
     },
   }
 }
