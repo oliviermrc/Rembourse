@@ -17,6 +17,10 @@ function traduireErreur(message: string): string {
   if (m.includes('user already registered')) return 'Un compte existe déjà avec cette adresse.'
   if (m.includes('password should be at least')) return 'Le mot de passe doit contenir au moins 6 caractères.'
   if (m.includes('code invalide')) return "Code d'invitation invalide."
+  if (m.includes('invalid path specified'))
+    return 'Adresse Supabase incorrecte : vérifiez la variable VITE_SUPABASE_URL (https://xxxx.supabase.co).'
+  if (m.includes('invalid api key') || m.includes('no api key'))
+    return 'Clé Supabase incorrecte : vérifiez la variable VITE_SUPABASE_ANON_KEY (clé « anon »).'
   if (m.includes('failed to fetch')) return 'Connexion au serveur impossible. Vérifiez votre réseau.'
   return message
 }
