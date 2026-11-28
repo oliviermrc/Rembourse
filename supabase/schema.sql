@@ -148,3 +148,14 @@ revoke all on function public.creer_foyer(text) from public, anon;
 revoke all on function public.rejoindre_foyer(text) from public, anon;
 grant execute on function public.creer_foyer(text) to authenticated;
 grant execute on function public.rejoindre_foyer(text) to authenticated;
+
+-- ── Droits d'accès ───────────────────────────────────────────────────
+-- Les projets Supabase récents n'accordent plus ces droits automatiquement.
+-- Les règles RLS ci-dessus restent appliquées : chacun ne voit que son foyer.
+grant usage on schema public to authenticated;
+grant select, update on public.foyers to authenticated;
+grant select, delete on public.foyer_membres to authenticated;
+grant select, insert, update, delete on
+  public.organismes, public.beneficiaires, public.couvertures, public.soins, public.remboursements
+  to authenticated;
+grant execute on function public.est_membre(uuid) to authenticated;
