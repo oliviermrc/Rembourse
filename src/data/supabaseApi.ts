@@ -22,6 +22,8 @@ function traduireErreur(message: string): string {
     return 'Adresse Supabase incorrecte : vérifiez la variable VITE_SUPABASE_URL (https://xxxx.supabase.co).'
   if (m.includes('invalid api key') || m.includes('no api key'))
     return 'Clé Supabase incorrecte : vérifiez la variable VITE_SUPABASE_ANON_KEY (clé « anon »).'
+  if (m.includes('violates check constraint'))
+    return 'Une valeur refusée par la base (montant négatif par exemple) a empêché l’enregistrement.'
   if (m.includes('failed to fetch')) return 'Connexion au serveur impossible. Vérifiez votre réseau.'
   return message
 }

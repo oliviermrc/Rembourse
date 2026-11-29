@@ -22,7 +22,11 @@ export interface ResultatAnalyse {
   remarques: string
 }
 
-export type TypeProposition = 'maj' | 'ajout_ligne' | 'deja' | 'nouveau'
+/** 'retenue' : franchise ou participation forfaitaire (montant négatif), affichée mais jamais enregistrée. */
+export type TypeProposition = 'maj' | 'ajout_ligne' | 'deja' | 'nouveau' | 'retenue'
+
+/** Une ligne de montant négatif est une retenue (franchise, participation forfaitaire), pas un soin. */
+export const estRetenue = (l: LigneReleve) => (l.montant_rembourse ?? 0) < 0 || (l.montant_paye ?? 0) < 0
 
 export interface Proposition {
   ligne: LigneReleve
@@ -142,6 +146,10 @@ export function rapprocher(
   const propositions: Proposition[] = new Array(analyse.lignes.length)
 
   for (const { ligne, index, beneficiaireId, organismeId, candidats } of ordre) {
+    if (estRetenue(ligne)) {
+      propositions[index] = { ligne, type: 'retenue', beneficiaireId, organismeId, ambigu: false }
+      continue
+    }
     const libres = candidats.filter((c) => !soinsPris.has(`${c.soin.id}|${organismeId}`))
     const choix = libres[0]
     if (!choix) {

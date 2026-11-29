@@ -23,6 +23,7 @@ const LIBELLES: Record<Proposition['type'], string> = {
   ajout_ligne: 'Ligne à ajouter',
   deja: 'Déjà à jour',
   nouveau: 'Soin absent de l’appli',
+  retenue: 'Franchise / retenue (ignorée)',
 }
 
 export default function Import() {
@@ -48,7 +49,7 @@ export default function Import() {
   const nomOrganisme = (id: string | null | undefined) => d.organismes.find((o) => o.id === id)?.nom ?? '?'
   /** Une ligne ne peut être appliquée que si l'organisme et, pour un nouveau soin, la personne sont connus. */
   const applicable = (p: Proposition, i: number) =>
-    p.type !== 'deja' && !!p.organismeId && (p.type !== 'nouveau' || !!(beneficiairesChoisis[i] ?? p.beneficiaireId))
+    p.type !== 'deja' && p.type !== 'retenue' && !!p.organismeId && (p.type !== 'nouveau' || !!(beneficiairesChoisis[i] ?? p.beneficiaireId))
 
   async function ajouterFichiers(fichiers: FileList | null) {
     if (!fichiers) return
@@ -85,7 +86,7 @@ export default function Import() {
       setOrganismesChoisis({})
       setBeneficiairesChoisis({})
       setSelection(
-        new Set(r.propositions.flatMap((p, i) => (p.type !== 'deja' && p.organismeId && (p.type !== 'nouveau' || p.beneficiaireId) ? [i] : []))),
+        new Set(r.propositions.flatMap((p, i) => (p.type !== 'deja' && p.type !== 'retenue' && p.organismeId && (p.type !== 'nouveau' || p.beneficiaireId) ? [i] : []))),
       )
       setEtape('resultats')
     } catch (e) {
@@ -123,7 +124,8 @@ export default function Import() {
       const l = p.ligne
       const organismeId = p.organismeId
       if (!organismeId || !applicable(p, i)) continue
-      const montant = l.montant_rembourse ?? 0
+      // Garde-fou : aucun montant négatif n'est enregistré (la base les refuse).
+      const montant = Math.max(0, l.montant_rembourse ?? 0)
       const tiersPayant = l.paye_a === 'professionnel'
       const valeurs = tiersPayant
         ? { montant_attendu: montant, montant_recu: null, date_reception: null, tiers_payant: true }
@@ -152,7 +154,7 @@ export default function Import() {
               date_soin: date,
               categorie: devinerCategorie(l.acte),
               praticien: l.praticien,
-              montant_paye: l.montant_paye ?? montant,
+              montant_paye: Math.max(0, l.montant_paye ?? montant),
               notes: `Importé d’un relevé (${l.acte})`,
             },
             lignes: [],
@@ -168,13 +170,26 @@ export default function Import() {
     }
 
     setEnregistrement(true)
+    let enregistres = 0
     try {
-      for (const { soin, lignes } of [...parSoin.values(), ...nouveaux.values()]) await api.enregistrerSoin(soin, lignes)
+      for (const { soin, lignes } of [...parSoin.values(), ...nouveaux.values()]) {
+        await api.enregistrerSoin(soin, lignes)
+        enregistres++
+      }
       await recharger()
-      setNbAppliquees(parSoin.size + nouveaux.size)
+      setNbAppliquees(enregistres)
       setEtape('termine')
     } catch (e) {
-      setErreur((e as Error).message)
+      await recharger()
+      if (enregistres > 0) {
+        // Une partie est déjà enregistrée : réappliquer créerait des doublons, il faut relancer l'analyse.
+        setAnalyse(null)
+        setEtape('choix')
+        setErreur(
+          `${(e as Error).message} — ${enregistres} soin(s) ont déjà été enregistrés. Relancez l’analyse : ` +
+            'les lignes déjà prises en compte apparaîtront comme « Déjà à jour ».',
+        )
+      } else setErreur((e as Error).message)
     } finally {
       setEnregistrement(false)
     }
@@ -257,7 +272,7 @@ export default function Import() {
                 : 'Organisme non reconnu : précisez-le sur chaque ligne.'}
             </p>
             <div className="compteurs">
-              {(['maj', 'ajout_ligne', 'nouveau', 'deja'] as const).map((t) => {
+              {(['maj', 'ajout_ligne', 'nouveau', 'deja', 'retenue'] as const).map((t) => {
                 const n = resultat.propositions.filter((p) => p.type === t).length
                 return n > 0 ? <span key={t} className={`compteur compteur-${t}`}>{n} · {LIBELLES[t]}</span> : null
               })}

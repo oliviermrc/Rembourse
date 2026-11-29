@@ -89,6 +89,7 @@ Extrais chaque prestation (une ligne par acte remboursé ou refusé). Règles :
 - "organisme" : l'organisme qui a versé le montant, choisi dans la liste ci-dessus d'après le logo, l'en-tête ou les libellés (CPAM / Assurance Maladie / ameli, MSA, nom de la mutuelle…) ; null si aucun ne correspond.
 - Si une même prestation montre plusieurs payeurs (ex. part Sécurité sociale et part mutuelle), crée une ligne par payeur, avec le même acte, la même date et le même montant payé.
 - "montant_rembourse" : uniquement ce qu'a versé l'organisme de la ligne ; 0 si l'acte est refusé.
+- Franchises médicales et participations forfaitaires : ne crée pas de ligne pour elles ; mets le montant net versé dans la ligne de l'acte concerné et signale la retenue dans "remarques". Aucun montant ne doit être négatif.
 - Dates au format AAAA-MM-JJ. Si l'année manque, déduis-la du relevé (année courante : ${annee}).
 - "beneficiaire" : écris le prénom de la famille qui correspond, sinon le nom lu sur le relevé.
 - "paye_a" : "professionnel" si le relevé indique un versement au professionnel de santé (tiers payant), "assure" si versé à l'assuré.

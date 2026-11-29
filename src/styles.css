@@ -382,3 +382,5 @@ input[type='date'] { -webkit-appearance: none; appearance: none; }
 .reste-solde strong { color: var(--vert); }
 .puces .badge { font-size: 0.68rem; padding: 1px 6px; }
 .groupe .ligne-texte strong { white-space: normal; }
+.badge-prop-retenue, .compteur-retenue { background: var(--surface-2); color: var(--texte-2); }
+.proposition-retenue { opacity: 0.6; }

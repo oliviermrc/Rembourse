@@ -132,6 +132,21 @@ describe('rapprocher', () => {
     expect(absents.map((a) => a.soin.id).sort()).toEqual(['s1', 's3'])
   })
 
+  it('ignore les franchises et participations forfaitaires (montants négatifs)', () => {
+    const { propositions } = rapprocher(
+      {
+        remarques: '',
+        lignes: [
+          ligne({ date_soin: '2026-10-07', beneficiaire: 'Hugo', acte: 'Franchise médicale', montant_paye: null, montant_rembourse: -2 }),
+          ligne({ date_soin: '2026-10-05', beneficiaire: 'Léa', acte: 'Participation forfaitaire', montant_paye: -2, montant_rembourse: null }),
+        ],
+      },
+      donnees(),
+    )
+    expect(propositions.map((p) => p.type)).toEqual(['retenue', 'retenue'])
+    expect(propositions.every((p) => !p.soin)).toBe(true)
+  })
+
   it('refuse une correspondance trop éloignée en date', () => {
     const { propositions } = rapprocher(
       { remarques: '', lignes: [ligne({ date_soin: '2026-10-15', beneficiaire: 'Léa', montant_paye: 30, montant_rembourse: 18.5 })] },
