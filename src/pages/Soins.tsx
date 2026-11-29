@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Badge, EnTete, Pastille, Vide } from '../components/ui'
-import { bilanSoin, estEnAttente, type BilanSoin } from '../lib/calculs'
+import { bilanSoin, estEnAttente, soinsEnDouble, type BilanSoin } from '../lib/calculs'
 import { formatDate, formatEuros, formatMois } from '../lib/format'
 import { useDonnees } from '../store'
 
@@ -14,6 +14,8 @@ export default function Soins() {
   const organisme = params.get('organisme') ?? ''
   const statut = (params.get('statut') ?? '') as FiltreStatut
   const recherche = params.get('q') ?? ''
+  const seulementDoublons = params.get('doublons') === '1'
+  const doublons = useMemo(() => soinsEnDouble(d.soins), [d.soins])
 
   const changer = (cle: string, valeur: string) => {
     const p = new URLSearchParams(params)
@@ -27,6 +29,7 @@ export default function Soins() {
     return d.soins
       .map((s) => bilanSoin(s, d))
       .filter((b) => {
+        if (seulementDoublons && !doublons.has(b.soin.id)) return false
         if (beneficiaire && b.soin.beneficiaire_id !== beneficiaire) return false
         const lignes = organisme ? b.lignes.filter((l) => l.r.organisme_id === organisme) : b.lignes
         if (organisme && lignes.length === 0) return false
@@ -40,7 +43,7 @@ export default function Soins() {
         return true
       })
       .sort((a, b) => b.soin.date_soin.localeCompare(a.soin.date_soin))
-  }, [d, beneficiaire, organisme, statut, recherche])
+  }, [d, beneficiaire, organisme, statut, recherche, seulementDoublons, doublons])
 
   const parMois = useMemo(() => {
     const groupes: { mois: string; bilans: BilanSoin[] }[] = []
@@ -60,7 +63,7 @@ export default function Soins() {
   const total = somme(bilans)
   const ben = (id: string) => d.beneficiaires.find((b) => b.id === id)
   const org = (id: string) => d.organismes.find((o) => o.id === id)
-  const filtreActif = beneficiaire || organisme || statut || recherche
+  const filtreActif = beneficiaire || organisme || statut || recherche || seulementDoublons
 
   return (
     <>
@@ -74,6 +77,16 @@ export default function Soins() {
         }
       />
 
+      {doublons.size > 0 && !seulementDoublons && (
+        <button className="alerte alerte-doublons" onClick={() => changer('doublons', '1')}>
+          ⚠️ {doublons.size} soins ont la même date et le même montant qu’un autre : doublons possibles. <u>Les voir</u>
+        </button>
+      )}
+      {seulementDoublons && (
+        <div className="alerte">
+          Doublons possibles (même date, même montant). Ouvrez le soin en trop et supprimez-le.
+        </div>
+      )}
       <div className="filtres">
         <input type="search" placeholder="Rechercher (praticien, type…)" value={recherche} onChange={(e) => changer('q', e.target.value)} />
         <div className="filtres-ligne">

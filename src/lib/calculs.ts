@@ -12,6 +12,29 @@ export const LIBELLE_STATUT: Record<Statut, string> = {
 
 const EPSILON = 0.005
 
+/** Règle anti-doublon : deux dépenses du même jour et du même montant sont la même dépense. */
+export function memeDepense(
+  a: { date: string | null; montant: number | null },
+  b: { date: string | null; montant: number | null },
+): boolean {
+  return (
+    !!a.date && a.date === b.date &&
+    a.montant !== null && b.montant !== null && a.montant > 0 &&
+    Math.abs(a.montant - b.montant) <= 0.005
+  )
+}
+
+/** Soins en double (même date, même montant payé) : renvoie leurs identifiants. */
+export function soinsEnDouble(soins: Soin[]): Set<string> {
+  const groupes = new Map<string, string[]>()
+  for (const s of soins) {
+    if (s.montant_paye <= 0) continue
+    const cle = `${s.date_soin}|${s.montant_paye.toFixed(2)}`
+    groupes.set(cle, [...(groupes.get(cle) ?? []), s.id])
+  }
+  return new Set([...groupes.values()].filter((g) => g.length > 1).flat())
+}
+
 export function arrondi(n: number): number {
   return Math.round(n * 100) / 100
 }

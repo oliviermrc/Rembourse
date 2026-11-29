@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bilanSoin, statutGlobal, statutRemboursement, synthese } from './calculs'
+import { bilanSoin, soinsEnDouble, statutGlobal, statutRemboursement, synthese } from './calculs'
 import { exporterCsv } from './export'
 import { lireMontant } from './format'
 import type { Donnees, Remboursement } from '../types'
@@ -99,6 +99,15 @@ describe('synthese', () => {
     const tout = synthese(donnees(), null, AUJ)
     expect(tout.depenses).toBe(140)
     expect(tout.rembourse).toBe(34)
+  })
+})
+
+describe('soinsEnDouble', () => {
+  it('repère les soins de même date et même montant', () => {
+    const d = donnees()
+    expect(soinsEnDouble(d.soins).size).toBe(0)
+    d.soins.push({ ...d.soins[0], id: 's1-bis', beneficiaire_id: 'b2' })
+    expect([...soinsEnDouble(d.soins)].sort()).toEqual(['s1', 's1-bis'])
   })
 })
 

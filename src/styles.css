@@ -384,3 +384,6 @@ input[type='date'] { -webkit-appearance: none; appearance: none; }
 .groupe .ligne-texte strong { white-space: normal; }
 .badge-prop-retenue, .compteur-retenue { background: var(--surface-2); color: var(--texte-2); }
 .proposition-retenue { opacity: 0.6; }
+.badge-prop-doublon, .compteur-doublon { background: var(--surface-2); color: var(--texte-2); }
+.proposition-doublon { opacity: 0.6; }
+.alerte-doublons { display: block; width: 100%; text-align: left; border: 0; cursor: pointer; background: var(--orange-doux); color: var(--orange); font: inherit; font-size: 0.9rem; }

@@ -1,6 +1,6 @@
 import type { Beneficiaire, Donnees, Organisme, Remboursement, Soin } from '../types'
 import { CATEGORIES } from '../types'
-import { joursEntre } from './calculs'
+import { joursEntre, memeDepense } from './calculs'
 
 /** Une ligne lue sur un relevé (format renvoyé par la fonction « analyser-releve »). */
 export interface LigneReleve {
@@ -22,8 +22,11 @@ export interface ResultatAnalyse {
   remarques: string
 }
 
-/** 'retenue' : franchise ou participation forfaitaire (montant négatif), affichée mais jamais enregistrée. */
-export type TypeProposition = 'maj' | 'ajout_ligne' | 'deja' | 'nouveau' | 'retenue'
+/**
+ * 'retenue' : franchise ou participation forfaitaire (montant négatif), affichée mais jamais enregistrée.
+ * 'doublon' : même dépense (même date, même montant) déjà présente plus haut dans le relevé, ignorée.
+ */
+export type TypeProposition = 'maj' | 'ajout_ligne' | 'deja' | 'nouveau' | 'retenue' | 'doublon'
 
 /** Une ligne de montant négatif est une retenue (franchise, participation forfaitaire), pas un soin. */
 export const estRetenue = (l: LigneReleve) => (l.montant_rembourse ?? 0) < 0 || (l.montant_paye ?? 0) < 0
@@ -150,14 +153,39 @@ export function rapprocher(
       propositions[index] = { ligne, type: 'retenue', beneficiaireId, organismeId, ambigu: false }
       continue
     }
+    const depense = { date: ligne.date_soin, montant: ligne.montant_paye }
     const libres = candidats.filter((c) => !soinsPris.has(`${c.soin.id}|${organismeId}`))
-    const choix = libres[0]
+    let choix: { soin: Soin; remb: Remboursement | undefined; score: number } | undefined = libres[0]
+    let ambigu = !!choix && libres.length > 1 && libres[1].score === choix.score
+
+    // Règle anti-doublon : un soin existant du même jour et du même montant est la même dépense,
+    // même si la personne lue sur le relevé diffère (alors « À vérifier »).
+    if (!choix && organismeId) {
+      const existant = d.soins.find((s) => memeDepense(depense, { date: s.date_soin, montant: s.montant_paye }))
+      if (existant) {
+        if (soinsPris.has(`${existant.id}|${organismeId}`)) {
+          propositions[index] = { ligne, type: 'doublon', soin: existant, beneficiaireId, organismeId, ambigu: false }
+          continue
+        }
+        choix = {
+          soin: existant,
+          remb: d.remboursements.find((r) => r.soin_id === existant.id && r.organisme_id === organismeId),
+          score: 0,
+        }
+        ambigu = !!beneficiaireId && beneficiaireId !== existant.beneficiaire_id
+      }
+    }
+
     if (!choix) {
-      propositions[index] = { ligne, type: 'nouveau', beneficiaireId, organismeId, ambigu: false }
+      // Même dépense, même organisme, déjà proposée en création plus haut (captures qui se recouvrent).
+      const dejaVue = propositions.some(
+        (p) => p && p.type === 'nouveau' && p.organismeId === organismeId &&
+          memeDepense(depense, { date: p.ligne.date_soin, montant: p.ligne.montant_paye }),
+      )
+      propositions[index] = { ligne, type: dejaVue ? 'doublon' : 'nouveau', beneficiaireId, organismeId, ambigu: false }
       continue
     }
     soinsPris.add(`${choix.soin.id}|${organismeId}`)
-    const ambigu = libres.length > 1 && libres[1].score === choix.score
     const r = choix.remb
     let type: TypeProposition
     if (!r) type = 'ajout_ligne'

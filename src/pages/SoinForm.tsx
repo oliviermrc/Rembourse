@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Badge, Champ, Groupe, EnTete, Vide } from '../components/ui'
-import { arrondi, statutRemboursement } from '../lib/calculs'
+import { arrondi, memeDepense, statutRemboursement } from '../lib/calculs'
 import { aujourdhuiIso, formatEuros, lireMontant, montantVersSaisie, nouvelId } from '../lib/format'
 import { useDonnees, useEtat } from '../store'
 import { CATEGORIES, type Remboursement, type Soin } from '../types'
@@ -125,6 +125,19 @@ export default function SoinForm() {
         tiers_payant: l.tiers_payant,
       }
     })
+
+    // Règle anti-doublon : même date et même montant qu'un autre soin = probablement la même dépense.
+    const double = d.soins.find(
+      (x) => x.id !== soin.id && memeDepense({ date: x.date_soin, montant: x.montant_paye }, { date: soin.date_soin, montant: soin.montant_paye }),
+    )
+    if (double) {
+      const qui = d.beneficiaires.find((b) => b.id === double.beneficiaire_id)?.prenom ?? '?'
+      const ok = confirm(
+        `Un soin du même jour et du même montant existe déjà (${double.categorie}, ${qui}). ` +
+          'C’est probablement un doublon. L’enregistrer quand même ?',
+      )
+      if (!ok) return
+    }
 
     setEnCours(true)
     try {

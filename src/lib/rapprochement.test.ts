@@ -147,6 +147,22 @@ describe('rapprocher', () => {
     expect(propositions.every((p) => !p.soin)).toBe(true)
   })
 
+  it('ne recrée jamais une dépense déjà enregistrée (même date, même montant)', () => {
+    // Relevé lu avec la mauvaise personne : le soin du 07/10 à 42,60 € existe déjà (Hugo).
+    const { propositions } = rapprocher(
+      { remarques: '', lignes: [ligne({ date_soin: '2026-10-07', beneficiaire: 'Léa', acte: 'Pharmacie', montant_paye: 42.6, montant_rembourse: 27.1 })] },
+      donnees(),
+    )
+    expect(propositions[0]).toMatchObject({ type: 'deja', ambigu: true })
+    expect(propositions[0].soin?.id).toBe('s2')
+  })
+
+  it('ignore une même dépense lue deux fois dans le relevé (captures qui se recouvrent)', () => {
+    const l = ligne({ date_soin: '2026-11-02', beneficiaire: 'Hugo', acte: 'Radiographie', montant_paye: 25, montant_rembourse: 17.5 })
+    const { propositions } = rapprocher({ remarques: '', lignes: [l, { ...l }] }, donnees())
+    expect(propositions.map((p) => p.type).sort()).toEqual(['doublon', 'nouveau'])
+  })
+
   it('refuse une correspondance trop éloignée en date', () => {
     const { propositions } = rapprocher(
       { remarques: '', lignes: [ligne({ date_soin: '2026-10-15', beneficiaire: 'Léa', montant_paye: 30, montant_rembourse: 18.5 })] },

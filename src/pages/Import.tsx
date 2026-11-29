@@ -24,6 +24,7 @@ const LIBELLES: Record<Proposition['type'], string> = {
   deja: 'Déjà à jour',
   nouveau: 'Soin absent de l’appli',
   retenue: 'Franchise / retenue (ignorée)',
+  doublon: 'Doublon (ignoré)',
 }
 
 export default function Import() {
@@ -49,7 +50,7 @@ export default function Import() {
   const nomOrganisme = (id: string | null | undefined) => d.organismes.find((o) => o.id === id)?.nom ?? '?'
   /** Une ligne ne peut être appliquée que si l'organisme et, pour un nouveau soin, la personne sont connus. */
   const applicable = (p: Proposition, i: number) =>
-    p.type !== 'deja' && p.type !== 'retenue' && !!p.organismeId && (p.type !== 'nouveau' || !!(beneficiairesChoisis[i] ?? p.beneficiaireId))
+    p.type !== 'deja' && p.type !== 'retenue' && p.type !== 'doublon' && !!p.organismeId && (p.type !== 'nouveau' || !!(beneficiairesChoisis[i] ?? p.beneficiaireId))
 
   async function ajouterFichiers(fichiers: FileList | null) {
     if (!fichiers) return
@@ -86,7 +87,7 @@ export default function Import() {
       setOrganismesChoisis({})
       setBeneficiairesChoisis({})
       setSelection(
-        new Set(r.propositions.flatMap((p, i) => (p.type !== 'deja' && p.type !== 'retenue' && p.organismeId && (p.type !== 'nouveau' || p.beneficiaireId) ? [i] : []))),
+        new Set(r.propositions.flatMap((p, i) => (['maj', 'ajout_ligne', 'nouveau'].includes(p.type) && !p.ambigu && p.organismeId && (p.type !== 'nouveau' || p.beneficiaireId) ? [i] : []))),
       )
       setEtape('resultats')
     } catch (e) {
@@ -143,7 +144,8 @@ export default function Import() {
       } else if (p.type === 'nouveau') {
         const beneficiaireId = (beneficiairesChoisis[i] ?? p.beneficiaireId)!
         const date = l.date_soin ?? aujourdhuiIso()
-        const cle = [beneficiaireId, date, l.montant_paye ?? '', normaliser(l.acte)].join('|')
+        // Même date et même montant payé = même dépense : un seul soin (parts Sécu et mutuelle réunies).
+        const cle = l.montant_paye ? `${date}|${l.montant_paye.toFixed(2)}` : [beneficiaireId, date, normaliser(l.acte)].join('|')
         let groupe = nouveaux.get(cle)
         if (!groupe) {
           groupe = {
@@ -272,7 +274,7 @@ export default function Import() {
                 : 'Organisme non reconnu : précisez-le sur chaque ligne.'}
             </p>
             <div className="compteurs">
-              {(['maj', 'ajout_ligne', 'nouveau', 'deja', 'retenue'] as const).map((t) => {
+              {(['maj', 'ajout_ligne', 'nouveau', 'deja', 'doublon', 'retenue'] as const).map((t) => {
                 const n = resultat.propositions.filter((p) => p.type === t).length
                 return n > 0 ? <span key={t} className={`compteur compteur-${t}`}>{n} · {LIBELLES[t]}</span> : null
               })}
@@ -329,7 +331,9 @@ export default function Import() {
                 )}
                 {p.soin && (
                   <p className="proposition-detail">
-                    {p.type === 'deja' ? 'Correspond à ' : p.type === 'ajout_ligne' ? 'Ajouter ce remboursement au soin ' : 'Soin : '}
+                    {p.type === 'doublon'
+                      ? 'Même date et même montant qu’une autre ligne, déjà prise en compte : '
+                      : p.type === 'deja' ? 'Correspond à ' : p.type === 'ajout_ligne' ? 'Ajouter ce remboursement au soin ' : 'Soin : '}
                     <Link to={`/soins/${p.soin.id}`} className="lien">
                       {p.soin.categorie} de {prenom(p.soin.beneficiaire_id)} du {formatDate(p.soin.date_soin)}
                     </Link>
