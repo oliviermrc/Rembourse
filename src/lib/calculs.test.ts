@@ -63,17 +63,28 @@ describe('bilanSoin', () => {
   it('calcule à recevoir et reste à charge', () => {
     const d = donnees()
     const b1 = bilanSoin(d.soins[0], d, AUJ)
-    expect(b1.aRecevoir).toBe(80)
+    // Rien de reçu : les 100 € payés restent à percevoir (et pas seulement les 80 € attendus).
+    expect(b1.aRecevoir).toBe(100)
     expect(b1.rembourse).toBe(0)
     // Rien n'a encore été remboursé : tout le montant payé reste à charge.
     expect(b1.resteACharge).toBe(100)
     expect(b1.statut).toBe('retard')
 
     const b2 = bilanSoin(d.soins[1], d, AUJ)
-    expect(b2.aRecevoir).toBe(0)
     expect(b2.rembourse).toBe(34) // 26 en tiers payant + 8 reçus
     expect(b2.resteACharge).toBe(6) // 40 − (26 + 8)
-    expect(b2.statut).toBe('partiel')
+    // Plus aucune ligne attendue, mais un reste à charge positif : 6 € restent à percevoir.
+    expect(b2.aRecevoir).toBe(6)
+    expect(b2.statut).toBe('retard') // soin de décembre 2025, au-delà de 30 jours
+  })
+
+  it('considère un soin soldé quand le reste à charge est nul', () => {
+    const d = donnees()
+    d.remboursements[3] = { ...d.remboursements[3], montant_recu: 14 }
+    const b = bilanSoin(d.soins[1], d, AUJ)
+    expect(b.resteACharge).toBe(0)
+    expect(b.aRecevoir).toBe(0)
+    expect(b.statut).toBe('recu')
   })
 
   it('déduit du montant payé les remboursements au fur et à mesure qu’ils arrivent', () => {
@@ -88,9 +99,9 @@ describe('bilanSoin', () => {
 describe('synthese', () => {
   it('agrège par organisme et par personne, filtrée par année', () => {
     const s = synthese(donnees(), 2026, AUJ)
-    expect(s.aRecevoir).toBe(80)
-    expect(s.nbEnRetard).toBe(1)
-    expect(s.montantEnRetard).toBe(30)
+    expect(s.aRecevoir).toBe(106) // 100 (soin de Léa) + 6 (reste à charge du soin de Hugo)
+    expect(s.nbEnRetard).toBe(2)
+    expect(s.montantEnRetard).toBe(106)
     expect(s.depenses).toBe(100)
     expect(s.resteACharge).toBe(100)
     expect(s.parOrganisme.find((o) => o.organisme.id === 'mut')?.aRecevoir).toBe(50)

@@ -69,6 +69,8 @@ export default function SoinForm() {
     lignes.reduce((t, l) => t + (!l.tiers_payant && !l.recu.trim() ? (lireMontant(l.attendu) ?? 0) : 0), 0),
   )
   const resteACharge = arrondi(montantPaye - totalRembourse)
+  // Un reste à charge positif est une somme qui reste à percevoir.
+  const aPercevoir = arrondi(Math.max(encoreAttendu, resteACharge, 0))
   // Un même organisme peut verser en plusieurs fois : on peut l'ajouter plusieurs fois.
   // Ceux déjà présents sont proposés comme « nouveau versement ».
   const orgsDisponibles = useMemo(
@@ -294,8 +296,8 @@ export default function SoinForm() {
               <div><dt>Montant payé</dt><dd>{formatEuros(montantPaye)}</dd></div>
               <div><dt>Remboursé</dt><dd className="vert">− {formatEuros(totalRembourse)}</dd></div>
               <div><dt>Reste à charge</dt><dd className={resteACharge < 0 ? 'rouge' : ''}>{formatEuros(resteACharge)}</dd></div>
-              {encoreAttendu > 0 && (
-                <div><dt>Encore attendu</dt><dd className="discret-dd">{formatEuros(encoreAttendu)}</dd></div>
+              {aPercevoir > 0 && (
+                <div><dt>Reste à percevoir</dt><dd className="discret-dd">{formatEuros(aPercevoir)}</dd></div>
               )}
             </dl>
           )}

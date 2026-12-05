@@ -33,9 +33,11 @@ export default function Soins() {
         if (beneficiaire && b.soin.beneficiaire_id !== beneficiaire) return false
         const lignes = organisme ? b.lignes.filter((l) => l.r.organisme_id === organisme) : b.lignes
         if (organisme && lignes.length === 0) return false
-        if (statut === 'attente' && !lignes.some((l) => estEnAttente(l.statut))) return false
-        if (statut === 'retard' && !lignes.some((l) => l.statut === 'retard')) return false
-        if (statut === 'regle' && lignes.some((l) => estEnAttente(l.statut))) return false
+        // Sans filtre d'organisme, le statut du soin compte : un reste à charge positif est encore à percevoir.
+        const statuts = organisme ? lignes.map((l) => l.statut) : [b.statut]
+        if (statut === 'attente' && !statuts.some((s) => s !== 'aucun' && estEnAttente(s))) return false
+        if (statut === 'retard' && !statuts.includes('retard')) return false
+        if (statut === 'regle' && statuts.some((s) => s !== 'aucun' && estEnAttente(s))) return false
         if (q) {
           const texte = [b.soin.categorie, b.soin.praticien, b.soin.notes].join(' ').toLowerCase()
           if (!texte.includes(q)) return false

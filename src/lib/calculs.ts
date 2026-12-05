@@ -94,17 +94,22 @@ export function bilanSoin(soin: Soin, donnees: Donnees, aujourdhui = new Date())
       r,
       statut: statutRemboursement(r, soin, donnees.organismes.find((o) => o.id === r.organisme_id), aujourdhui),
     }))
-  const aRecevoir = arrondi(lignes.reduce((t, l) => t + resteARecevoir(l.r), 0))
   const rembourse = arrondi(lignes.reduce((t, l) => t + montantRembourse(l.r), 0))
-  return {
-    soin,
-    lignes,
-    aRecevoir,
-    rembourse,
-    // Reste à charge = montant payé − montants remboursés par les organismes.
-    resteACharge: arrondi(soin.montant_paye - rembourse),
-    statut: statutGlobal(lignes.map((l) => l.statut)),
+  // Reste à charge = montant payé − montants remboursés par les organismes.
+  const resteACharge = arrondi(soin.montant_paye - rembourse)
+  // Un reste à charge positif est une somme qui reste à percevoir : à recevoir = reste à charge
+  // (au moins les montants encore attendus des organismes).
+  const attenduLignes = arrondi(lignes.reduce((t, l) => t + resteARecevoir(l.r), 0))
+  const aRecevoir = arrondi(Math.max(attenduLignes, resteACharge, 0))
+  let statut = statutGlobal(lignes.map((l) => l.statut))
+  if (aRecevoir > EPSILON && !estEnAttente(statut as Statut)) {
+    // Plus rien d'attendu sur les lignes mais il reste de l'argent à percevoir : en attente,
+    // ou en retard au-delà du délai le plus long des organismes du soin (30 jours par défaut).
+    const delais = lignes.map((l) => donnees.organismes.find((o) => o.id === l.r.organisme_id)?.delai_jours ?? 30)
+    const delai = delais.length > 0 ? Math.max(...delais) : 30
+    statut = joursEntre(soin.date_soin, aujourdhui) > delai ? 'retard' : 'attente'
   }
+  return { soin, lignes, aRecevoir, rembourse, resteACharge, statut }
 }
 
 /** Le statut le plus « urgent » des lignes d'un soin. */
@@ -144,6 +149,12 @@ export function synthese(donnees: Donnees, annee: number | null, aujourdhui = ne
   for (const b of bilans) {
     const ben = parBen.get(b.soin.beneficiaire_id) ?? { depenses: 0, aRecevoir: 0, resteACharge: 0 }
     ben.aRecevoir += b.aRecevoir
+    // Reste à recevoir et retards comptés par soin : tout reste à charge positif est à percevoir.
+    aRecevoir += b.aRecevoir
+    if (b.statut === 'retard') {
+      nbEnRetard += 1
+      montantEnRetard += b.aRecevoir
+    }
     if (dansAnnee(b.soin)) {
       depenses += b.soin.montant_paye
       rembourse += b.rembourse
@@ -157,12 +168,7 @@ export function synthese(donnees: Donnees, annee: number | null, aujourdhui = ne
       const o = parOrg.get(l.r.organisme_id) ?? { aRecevoir: 0, enRetard: 0, recu: 0 }
       const reste = resteARecevoir(l.r)
       o.aRecevoir += reste
-      aRecevoir += reste
-      if (l.statut === 'retard') {
-        o.enRetard += reste
-        nbEnRetard += 1
-        montantEnRetard += reste
-      }
+      if (l.statut === 'retard') o.enRetard += reste
       if (dansAnnee(b.soin)) o.recu += l.r.montant_recu ?? 0
       parOrg.set(l.r.organisme_id, o)
     }
