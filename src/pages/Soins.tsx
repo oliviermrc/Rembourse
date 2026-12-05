@@ -34,7 +34,7 @@ export default function Soins() {
         const lignes = organisme ? b.lignes.filter((l) => l.r.organisme_id === organisme) : b.lignes
         if (organisme && lignes.length === 0) return false
         // Sans filtre d'organisme, le statut du soin compte : un reste à charge positif est encore à percevoir.
-        const statuts = organisme ? lignes.map((l) => l.statut) : [b.statut]
+        const statuts = organisme && !b.soin.solde ? lignes.map((l) => l.statut) : [b.statut]
         if (statut === 'attente' && !statuts.some((s) => s !== 'aucun' && estEnAttente(s))) return false
         if (statut === 'retard' && !statuts.includes('retard')) return false
         if (statut === 'regle' && statuts.some((s) => s !== 'aucun' && estEnAttente(s))) return false
@@ -153,7 +153,7 @@ export default function Soins() {
                         <small>Payé</small>
                         <strong>{formatEuros(b.soin.montant_paye)}</strong>
                       </div>
-                      <div className={b.resteACharge > 0.005 ? 'reste-du' : 'reste-solde'}>
+                      <div className={b.resteACharge > 0.005 && !b.soin.solde ? 'reste-du' : 'reste-solde'}>
                         <small>Reste à charge</small>
                         <strong>{formatEuros(b.resteACharge)}</strong>
                       </div>

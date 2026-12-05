@@ -32,6 +32,7 @@ create table if not exists public.organismes (
   delai_jours integer not null default 30 check (delai_jours >= 0),
   telephone text,
   notes text,
+  solde boolean not null default false,
   created_at timestamptz not null default now()
 );
 
@@ -78,6 +79,9 @@ create table if not exists public.remboursements (
   date_reception date,
   tiers_payant boolean not null default false
 );
+
+-- Mise à jour d'une base existante (case « soldé à la main »).
+alter table public.soins add column if not exists solde boolean not null default false;
 
 create index if not exists soins_foyer_idx on public.soins (foyer_id, date_soin desc);
 create index if not exists remboursements_soin_idx on public.remboursements (soin_id);

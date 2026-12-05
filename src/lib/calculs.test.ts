@@ -96,6 +96,22 @@ describe('bilanSoin', () => {
   })
 })
 
+describe('soin soldé à la main', () => {
+  it('ne laisse plus rien à percevoir, mais garde le reste à charge', () => {
+    const d = donnees()
+    d.soins[0] = { ...d.soins[0], solde: true }
+    const b = bilanSoin(d.soins[0], d, AUJ)
+    expect(b.statut).toBe('solde')
+    expect(b.aRecevoir).toBe(0)
+    expect(b.resteACharge).toBe(100)
+    const s = synthese(d, 2026, AUJ)
+    expect(s.aRecevoir).toBe(6) // seul le soin de Hugo reste à percevoir
+    expect(s.nbEnRetard).toBe(1)
+    expect(s.parOrganisme.find((o) => o.organisme.id === 'mut')?.aRecevoir).toBe(0)
+    expect(s.resteACharge).toBe(100)
+  })
+})
+
 describe('synthese', () => {
   it('agrège par organisme et par personne, filtrée par année', () => {
     const s = synthese(donnees(), 2026, AUJ)

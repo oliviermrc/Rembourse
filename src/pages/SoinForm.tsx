@@ -28,6 +28,7 @@ export default function SoinForm() {
   const [praticien, setPraticien] = useState(existant?.praticien ?? '')
   const [montant, setMontant] = useState(montantVersSaisie(existant?.montant_paye ?? null))
   const [notes, setNotes] = useState(existant?.notes ?? '')
+  const [solde, setSolde] = useState(existant?.solde ?? false)
   const [lignes, setLignes] = useState<LigneSaisie[]>(() =>
     existant
       ? d.remboursements
@@ -123,6 +124,7 @@ export default function SoinForm() {
       praticien: praticien.trim() || null,
       montant_paye: paye,
       notes: notes.trim() || null,
+      solde,
     }
     const remboursements: Remboursement[] = lignes.map((l) => {
       const recu = l.tiers_payant ? null : lireMontant(l.recu)
@@ -296,12 +298,19 @@ export default function SoinForm() {
               <div><dt>Montant payé</dt><dd>{formatEuros(montantPaye)}</dd></div>
               <div><dt>Remboursé</dt><dd className="vert">− {formatEuros(totalRembourse)}</dd></div>
               <div><dt>Reste à charge</dt><dd className={resteACharge < 0 ? 'rouge' : ''}>{formatEuros(resteACharge)}</dd></div>
-              {aPercevoir > 0 && (
+              {aPercevoir > 0 && !solde && (
                 <div><dt>Reste à percevoir</dt><dd className="discret-dd">{formatEuros(aPercevoir)}</dd></div>
               )}
             </dl>
           )}
           {resteACharge < 0 && <p className="champ-aide rouge">Les remboursements dépassent le montant payé.</p>}
+          <label className="case">
+            <input type="checkbox" checked={solde} onChange={(e) => setSolde(e.target.checked)} />
+            Soldé : plus aucun remboursement à attendre
+          </label>
+          {solde && resteACharge > 0.005 && (
+            <p className="champ-aide">Les {formatEuros(resteACharge)} restants sont définitivement à votre charge (dépassement, non remboursable…).</p>
+          )}
         </section>
 
         <section className="carte">

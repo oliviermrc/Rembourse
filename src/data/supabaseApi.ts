@@ -117,7 +117,17 @@ export function creerApiSupabase(url: string, cle: string): Api {
     },
 
     async enregistrerSoin(soin, remboursements) {
-      verifier(await sb.from('soins').upsert(soin))
+      const res = await sb.from('soins').upsert(soin)
+      if (res.error && /solde/i.test(res.error.message) && /column/i.test(res.error.message)) {
+        // Base pas encore mise à jour (colonne « solde » absente) : sans case cochée, on enregistre sans elle.
+        if (soin.solde)
+          throw new Error(
+            'Pour solder un soin, la base doit être mise à jour : dans Supabase › SQL Editor, exécutez ' +
+              '« alter table public.soins add column if not exists solde boolean not null default false; ».',
+          )
+        const { solde: _ignore, ...sansSolde } = soin
+        verifier(await sb.from('soins').upsert(sansSolde))
+      } else verifier(res)
       const gardes = remboursements.map((r) => r.id)
       let suppression = sb.from('remboursements').delete().eq('soin_id', soin.id)
       if (gardes.length > 0) suppression = suppression.not('id', 'in', `(${gardes.join(',')})`)

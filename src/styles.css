@@ -201,7 +201,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .badge-retard, .puce-retard { background: var(--rouge-doux); color: var(--rouge); }
 .badge-recu, .puce-recu { background: var(--vert-doux); color: var(--vert); }
 .badge-partiel, .puce-partiel { background: var(--orange-doux); color: var(--orange); }
-.badge-tiers_payant, .puce-tiers_payant, .badge-aucun { background: var(--surface-2); color: var(--texte-2); }
+.badge-tiers_payant, .puce-tiers_payant, .badge-aucun, .badge-solde { background: var(--surface-2); color: var(--texte-2); }
 .puces { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .puce { font-size: 0.68rem; padding: 1px 6px; border-radius: 6px; font-weight: 500; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

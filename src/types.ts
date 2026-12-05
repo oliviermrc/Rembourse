@@ -53,6 +53,8 @@ export interface Soin {
   praticien: string | null
   montant_paye: number
   notes: string | null
+  /** Soldé à la main : plus aucun remboursement à attendre, même s'il reste un reste à charge. */
+  solde?: boolean
 }
 
 export interface Remboursement {

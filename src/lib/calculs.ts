@@ -1,6 +1,6 @@
 import type { Donnees, Organisme, Remboursement, Soin } from '../types'
 
-export type Statut = 'attente' | 'retard' | 'recu' | 'partiel' | 'tiers_payant'
+export type Statut = 'attente' | 'retard' | 'recu' | 'partiel' | 'tiers_payant' | 'solde'
 
 export const LIBELLE_STATUT: Record<Statut, string> = {
   attente: 'En attente',
@@ -8,6 +8,7 @@ export const LIBELLE_STATUT: Record<Statut, string> = {
   recu: 'Reçu',
   partiel: 'Reçu partiel',
   tiers_payant: 'Tiers payant',
+  solde: 'Soldé',
 }
 
 const EPSILON = 0.005
@@ -99,6 +100,8 @@ export function bilanSoin(soin: Soin, donnees: Donnees, aujourdhui = new Date())
   const resteACharge = arrondi(soin.montant_paye - rembourse)
   // Un reste à charge positif est une somme qui reste à percevoir : à recevoir = reste à charge
   // (au moins les montants encore attendus des organismes).
+  // Soin soldé à la main : plus rien à percevoir, quel que soit le reste à charge.
+  if (soin.solde) return { soin, lignes, aRecevoir: 0, rembourse, resteACharge, statut: 'solde' }
   const attenduLignes = arrondi(lignes.reduce((t, l) => t + resteARecevoir(l.r), 0))
   const aRecevoir = arrondi(Math.max(attenduLignes, resteACharge, 0))
   let statut = statutGlobal(lignes.map((l) => l.statut))
@@ -166,9 +169,9 @@ export function synthese(donnees: Donnees, annee: number | null, aujourdhui = ne
 
     for (const l of b.lignes) {
       const o = parOrg.get(l.r.organisme_id) ?? { aRecevoir: 0, enRetard: 0, recu: 0 }
-      const reste = resteARecevoir(l.r)
+      const reste = b.soin.solde ? 0 : resteARecevoir(l.r)
       o.aRecevoir += reste
-      if (l.statut === 'retard') o.enRetard += reste
+      if (l.statut === 'retard' && !b.soin.solde) o.enRetard += reste
       if (dansAnnee(b.soin)) o.recu += l.r.montant_recu ?? 0
       parOrg.set(l.r.organisme_id, o)
     }
