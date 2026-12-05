@@ -163,6 +163,48 @@ describe('rapprocher', () => {
     expect(propositions.map((p) => p.type).sort()).toEqual(['doublon', 'nouveau'])
   })
 
+  it('gère plusieurs versements d’un même organisme pour un même soin', () => {
+    const d = donnees()
+    // La CPAM a déjà versé 18,50 € pour la consultation du 05/10 ; elle verse ensuite un complément de 4 €.
+    d.remboursements[0] = { ...d.remboursements[0], montant_recu: 18.5, date_reception: '2026-10-09' }
+    const { propositions } = rapprocher(
+      {
+        remarques: '',
+        lignes: [
+          ligne({ date_soin: '2026-10-05', beneficiaire: 'Léa', montant_paye: 30, montant_rembourse: 18.5 }),
+          ligne({ date_soin: '2026-10-05', beneficiaire: 'Léa', montant_paye: 30, montant_rembourse: 4 }),
+          ligne({ date_soin: '2026-10-05', beneficiaire: 'Léa', montant_paye: 30, montant_rembourse: 4 }),
+        ],
+      },
+      d,
+    )
+    expect(propositions.map((p) => [p.type, p.soin?.id])).toEqual([
+      ['deja', 's1'],
+      ['ajout_ligne', 's1'], // nouveau versement, sans écraser le premier
+      ['doublon', 's1'], // même versement lu deux fois
+    ])
+  })
+
+  it('reconnaît chaque versement déjà enregistré', () => {
+    const d = donnees()
+    d.remboursements[0] = { ...d.remboursements[0], montant_attendu: 18.5, montant_recu: 10, date_reception: '2026-10-09' }
+    d.remboursements.push(r({ id: 'r1b', soin_id: 's1', montant_attendu: 8.5 }))
+    const { propositions } = rapprocher(
+      {
+        remarques: '',
+        lignes: [
+          ligne({ date_soin: '2026-10-05', beneficiaire: 'Léa', montant_paye: 30, montant_rembourse: 10 }),
+          ligne({ date_soin: '2026-10-05', beneficiaire: 'Léa', montant_paye: 30, montant_rembourse: 8.5 }),
+        ],
+      },
+      d,
+    )
+    expect(propositions.map((p) => [p.type, p.remboursement?.id])).toEqual([
+      ['deja', 'r1'],
+      ['maj', 'r1b'],
+    ])
+  })
+
   it('refuse une correspondance trop éloignée en date', () => {
     const { propositions } = rapprocher(
       { remarques: '', lignes: [ligne({ date_soin: '2026-10-15', beneficiaire: 'Léa', montant_paye: 30, montant_rembourse: 18.5 })] },

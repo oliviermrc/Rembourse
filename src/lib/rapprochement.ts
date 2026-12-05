@@ -109,19 +109,38 @@ export function devinerCategorie(acte: string): string {
  * Associe chaque ligne du relevé à un soin existant (même personne, date proche, montants cohérents)
  * et en déduit l'action à proposer. Chaque soin n'est associé qu'à une ligne par organisme.
  */
+/**
+ * Parmi les remboursements d'un organisme pour un soin (il peut y en avoir plusieurs : versements
+ * en plusieurs fois), celui qui correspond à la ligne du relevé :
+ * d'abord un versement déjà reçu du même montant, puis un tiers payant du même montant,
+ * puis un remboursement encore attendu. Aucun : la ligne est un nouveau versement.
+ */
+export function choisirRemboursement(rembs: Remboursement[], ligne: LigneReleve): Remboursement | undefined {
+  const m = ligne.montant_rembourse
+  return (
+    rembs.find((r) => r.montant_recu !== null && proche(r.montant_recu, m)) ??
+    rembs.find((r) => r.tiers_payant && proche(r.montant_attendu, m)) ??
+    rembs.find((r) => r.montant_recu === null && !r.tiers_payant && proche(r.montant_attendu, m)) ??
+    rembs.find((r) => r.montant_recu === null && !r.tiers_payant)
+  )
+}
+
 export function rapprocher(
   analyse: ResultatAnalyse,
   d: Donnees,
   /** Organisme choisi à la main pour les lignes où il n'a pas été reconnu (clé : index de la ligne). */
   organismesChoisis: Record<number, string> = {},
 ): Rapprochement {
+  const rembsDe = (soinId: string, organismeId: string | null) =>
+    d.remboursements.filter((r) => r.soin_id === soinId && r.organisme_id === organismeId)
   const candidatsParLigne = analyse.lignes.map((ligne, index) => {
     const beneficiaireId = trouverBeneficiaire(ligne.beneficiaire, d.beneficiaires)
     const organismeId = organismesChoisis[index] ?? trouverOrganisme(ligne.organisme, d.organismes)
     const candidats = (organismeId ? d.soins : [])
       .filter((s) => !beneficiaireId || s.beneficiaire_id === beneficiaireId)
       .map((soin) => {
-        const remb = d.remboursements.find((r) => r.soin_id === soin.id && r.organisme_id === organismeId)
+        const rembs = rembsDe(soin.id, organismeId)
+        const remb = choisirRemboursement(rembs, ligne)
         let score = 0
         if (ligne.date_soin) {
           const ecart = Math.abs(joursEntre(soin.date_soin, new Date(ligne.date_soin + 'T00:00:00')))
@@ -131,21 +150,26 @@ export function rapprocher(
         if (proche(ligne.montant_paye, soin.montant_paye)) score += 3
         if (remb && proche(ligne.montant_rembourse, remb.montant_attendu)) score += 3
         if (remb && remb.montant_recu !== null && proche(ligne.montant_rembourse, remb.montant_recu)) score += 2
-        if (remb) score += 1
+        if (rembs.length > 0) score += 1
         if (beneficiaireId) score += 1
         if (devinerCategorie(ligne.acte) === soin.categorie) score += 1
         // Il faut au moins une date proche ET un indice de montant, ou deux indices de montant.
-        return score >= 5 ? { soin, remb, score } : null
+        return score >= 5 ? { soin, score } : null
       })
-      .filter((c): c is { soin: Soin; remb: Remboursement | undefined; score: number } => c !== null)
+      .filter((c): c is { soin: Soin; score: number } => c !== null)
       .sort((a, b) => b.score - a.score)
     return { ligne, index, beneficiaireId, organismeId, candidats }
   })
 
   // Attribution gloutonne : les correspondances les plus sûres d'abord.
   const ordre = [...candidatsParLigne].sort((a, b) => (b.candidats[0]?.score ?? 0) - (a.candidats[0]?.score ?? 0))
-  // Un soin peut apparaître une fois par organisme (part Sécu et part mutuelle sur le même relevé).
+  // Un soin peut apparaître une fois par organisme et par montant versé : part Sécu et part mutuelle,
+  // ou plusieurs versements d'un même organisme (montants différents) sur le même relevé.
   const soinsPris = new Set<string>()
+  const cleVersement = (soinId: string, organismeId: string | null, l: LigneReleve) =>
+    `${soinId}|${organismeId}|${(l.montant_rembourse ?? 0).toFixed(2)}`
+  // Un remboursement attendu n'est soldé que par une seule ligne ; les suivantes deviennent de nouveaux versements.
+  const rembsPris = new Set<string>()
   const propositions: Proposition[] = new Array(analyse.lignes.length)
 
   for (const { ligne, index, beneficiaireId, organismeId, candidats } of ordre) {
@@ -154,8 +178,8 @@ export function rapprocher(
       continue
     }
     const depense = { date: ligne.date_soin, montant: ligne.montant_paye }
-    const libres = candidats.filter((c) => !soinsPris.has(`${c.soin.id}|${organismeId}`))
-    let choix: { soin: Soin; remb: Remboursement | undefined; score: number } | undefined = libres[0]
+    const libres = candidats.filter((c) => !soinsPris.has(cleVersement(c.soin.id, organismeId, ligne)))
+    let choix: { soin: Soin; score: number } | undefined = libres[0]
     let ambigu = !!choix && libres.length > 1 && libres[1].score === choix.score
 
     // Règle anti-doublon : un soin existant du même jour et du même montant est la même dépense,
@@ -163,15 +187,11 @@ export function rapprocher(
     if (!choix && organismeId) {
       const existant = d.soins.find((s) => memeDepense(depense, { date: s.date_soin, montant: s.montant_paye }))
       if (existant) {
-        if (soinsPris.has(`${existant.id}|${organismeId}`)) {
+        if (soinsPris.has(cleVersement(existant.id, organismeId, ligne))) {
           propositions[index] = { ligne, type: 'doublon', soin: existant, beneficiaireId, organismeId, ambigu: false }
           continue
         }
-        choix = {
-          soin: existant,
-          remb: d.remboursements.find((r) => r.soin_id === existant.id && r.organisme_id === organismeId),
-          score: 0,
-        }
+        choix = { soin: existant, score: 0 }
         ambigu = !!beneficiaireId && beneficiaireId !== existant.beneficiaire_id
       }
     }
@@ -180,13 +200,16 @@ export function rapprocher(
       // Même dépense, même organisme, déjà proposée en création plus haut (captures qui se recouvrent).
       const dejaVue = propositions.some(
         (p) => p && p.type === 'nouveau' && p.organismeId === organismeId &&
-          memeDepense(depense, { date: p.ligne.date_soin, montant: p.ligne.montant_paye }),
+          memeDepense(depense, { date: p.ligne.date_soin, montant: p.ligne.montant_paye }) &&
+          // Montant versé différent : second versement du même organisme, pas un doublon.
+          Math.abs((p.ligne.montant_rembourse ?? 0) - (ligne.montant_rembourse ?? 0)) <= TOLERANCE_EUROS,
       )
       propositions[index] = { ligne, type: dejaVue ? 'doublon' : 'nouveau', beneficiaireId, organismeId, ambigu: false }
       continue
     }
-    soinsPris.add(`${choix.soin.id}|${organismeId}`)
-    const r = choix.remb
+    soinsPris.add(cleVersement(choix.soin.id, organismeId, ligne))
+    const r = choisirRemboursement(rembsDe(choix.soin.id, organismeId).filter((x) => !rembsPris.has(x.id)), ligne)
+    if (r) rembsPris.add(r.id)
     let type: TypeProposition
     if (!r) type = 'ajout_ligne'
     else if (r.montant_recu !== null && proche(r.montant_recu, ligne.montant_rembourse ?? 0)) type = 'deja'

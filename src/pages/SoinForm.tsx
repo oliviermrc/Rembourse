@@ -69,10 +69,20 @@ export default function SoinForm() {
     lignes.reduce((t, l) => t + (!l.tiers_payant && !l.recu.trim() ? (lireMontant(l.attendu) ?? 0) : 0), 0),
   )
   const resteACharge = arrondi(montantPaye - totalRembourse)
+  // Un même organisme peut verser en plusieurs fois : on peut l'ajouter plusieurs fois.
+  // Ceux déjà présents sont proposés comme « nouveau versement ».
   const orgsDisponibles = useMemo(
-    () => d.organismes.filter((o) => !lignes.some((l) => l.organisme_id === o.id)),
+    () =>
+      [...d.organismes].sort(
+        (a, b) => Number(lignes.some((l) => l.organisme_id === a.id)) - Number(lignes.some((l) => l.organisme_id === b.id)),
+      ),
     [d.organismes, lignes],
   )
+  /** Numéro du versement parmi les lignes du même organisme (0 s'il est seul). */
+  const numeroVersement = (i: number) => {
+    const memes = lignes.filter((l) => l.organisme_id === lignes[i].organisme_id)
+    return memes.length > 1 ? lignes.slice(0, i + 1).filter((l) => l.organisme_id === lignes[i].organisme_id).length : 0
+  }
 
   if (id && !existant) return <Vide titre="Soin introuvable" texte="Il a peut-être été supprimé." lien="/soins" libelle="Retour aux soins" />
   if (d.beneficiaires.length === 0)
@@ -224,7 +234,10 @@ export default function SoinForm() {
             return (
               <div key={l.id} className="bloc-remb">
                 <div className="bloc-remb-titre">
-                  <strong>{o?.nom ?? 'Organisme supprimé'}</strong>
+                  <strong>
+                    {o?.nom ?? 'Organisme supprimé'}
+                    {numeroVersement(i) > 0 && <span className="discret"> · versement {numeroVersement(i)}</span>}
+                  </strong>
                   <Badge statut={statut} />
                   <button type="button" className="bouton-icone" aria-label="Retirer" onClick={() => setLignes((ls) => ls.filter((_, j) => j !== i))}>✕</button>
                 </div>
@@ -268,8 +281,12 @@ export default function SoinForm() {
                 setLignes((ls) => [...ls, { id: nouvelId(), organisme_id: e.target.value, attendu: '', recu: '', date_reception: '', tiers_payant: false }])
               }
             >
-              <option value="">+ Ajouter un organisme…</option>
-              {orgsDisponibles.map((o) => <option key={o.id} value={o.id}>{o.nom}</option>)}
+              <option value="">+ Ajouter un organisme ou un versement…</option>
+              {orgsDisponibles.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {lignes.some((l) => l.organisme_id === o.id) ? `${o.nom} : nouveau versement` : o.nom}
+                </option>
+              ))}
             </select>
           )}
           {lignes.length > 0 && (

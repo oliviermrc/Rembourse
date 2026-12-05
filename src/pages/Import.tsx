@@ -134,7 +134,9 @@ export default function Import() {
 
       if ((p.type === 'maj' || p.type === 'ajout_ligne') && p.soin) {
         const lignes = lignesDe(p.soin)
-        const existante = lignes.find((r) => r.organisme_id === organismeId)
+        // 'maj' complète le remboursement attendu identifié ; 'ajout_ligne' ajoute un versement
+        // (premier versement de cet organisme, ou versement complémentaire).
+        const existante = p.type === 'maj' && p.remboursement ? lignes.find((r) => r.id === p.remboursement!.id) : undefined
         if (existante) Object.assign(existante, valeurs)
         else
           lignes.push({
@@ -163,7 +165,8 @@ export default function Import() {
           }
           nouveaux.set(cle, groupe)
         }
-        if (!groupe.lignes.some((r) => r.organisme_id === organismeId))
+        // Plusieurs versements d'un même organisme sont gardés s'ils sont de montants différents.
+        if (!groupe.lignes.some((r) => r.organisme_id === organismeId && Math.abs((r.montant_recu ?? r.montant_attendu) - montant) <= 0.005))
           groupe.lignes.push({
             id: nouvelId(), foyer_id: d.foyerId, soin_id: groupe.soin.id, organisme_id: organismeId,
             montant_attendu: montant, ...valeurs,
@@ -333,7 +336,11 @@ export default function Import() {
                   <p className="proposition-detail">
                     {p.type === 'doublon'
                       ? 'Même date et même montant qu’une autre ligne, déjà prise en compte : '
-                      : p.type === 'deja' ? 'Correspond à ' : p.type === 'ajout_ligne' ? 'Ajouter ce remboursement au soin ' : 'Soin : '}
+                      : p.type === 'deja' ? 'Correspond à ' : p.type === 'ajout_ligne'
+                        ? d.remboursements.some((r) => r.soin_id === p.soin!.id && r.organisme_id === p.organismeId)
+                          ? 'Nouveau versement de cet organisme pour le soin '
+                          : 'Ajouter ce remboursement au soin '
+                        : 'Soin : '}
                     <Link to={`/soins/${p.soin.id}`} className="lien">
                       {p.soin.categorie} de {prenom(p.soin.beneficiaire_id)} du {formatDate(p.soin.date_soin)}
                     </Link>
