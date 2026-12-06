@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Badge, Champ, Groupe, EnTete, Vide } from '../components/ui'
 import { arrondi, memeDepense, statutRemboursement } from '../lib/calculs'
+import { brouillonExiste, useEtatEcran } from '../lib/persistance'
 import { aujourdhuiIso, formatEuros, lireMontant, montantVersSaisie, nouvelId } from '../lib/format'
 import { useDonnees, useEtat } from '../store'
 import { CATEGORIES, type Remboursement, type Soin } from '../types'
@@ -22,14 +23,18 @@ export default function SoinForm() {
   const { enregistrerSoin, supprimer } = useEtat()
   const existant = id ? d.soins.find((s) => s.id === id) : undefined
 
-  const [beneficiaireId, setBeneficiaireId] = useState(existant?.beneficiaire_id ?? '')
-  const [date, setDate] = useState(existant?.date_soin ?? aujourdhuiIso())
-  const [categorie, setCategorie] = useState(existant?.categorie ?? CATEGORIES[0])
-  const [praticien, setPraticien] = useState(existant?.praticien ?? '')
-  const [montant, setMontant] = useState(montantVersSaisie(existant?.montant_paye ?? null))
-  const [notes, setNotes] = useState(existant?.notes ?? '')
-  const [solde, setSolde] = useState(existant?.solde ?? false)
-  const [lignes, setLignes] = useState<LigneSaisie[]>(() =>
+  // Saisie conservée si le téléphone ferme l'appli en arrière-plan (brouillon par soin).
+  const k = `soin-${id ?? 'nouveau'}-`
+  // Brouillon restauré : ne pas écraser les organismes saisis par le pré-remplissage ci-dessous.
+  const restaure = useRef(brouillonExiste(k + 'lignes'))
+  const [beneficiaireId, setBeneficiaireId] = useEtatEcran(k + 'beneficiaire', existant?.beneficiaire_id ?? '')
+  const [date, setDate] = useEtatEcran(k + 'date', existant?.date_soin ?? aujourdhuiIso())
+  const [categorie, setCategorie] = useEtatEcran(k + 'categorie', existant?.categorie ?? CATEGORIES[0])
+  const [praticien, setPraticien] = useEtatEcran(k + 'praticien', existant?.praticien ?? '')
+  const [montant, setMontant] = useEtatEcran(k + 'montant', montantVersSaisie(existant?.montant_paye ?? null))
+  const [notes, setNotes] = useEtatEcran(k + 'notes', existant?.notes ?? '')
+  const [solde, setSolde] = useEtatEcran(k + 'solde', existant?.solde ?? false)
+  const [lignes, setLignes] = useEtatEcran<LigneSaisie[]>(k + 'lignes', () =>
     existant
       ? d.remboursements
           .filter((r) => r.soin_id === existant.id)
@@ -48,7 +53,9 @@ export default function SoinForm() {
 
   // Nouveau soin : pré-remplir les organismes qui couvrent la personne choisie.
   useEffect(() => {
-    if (existant || !beneficiaireId) return
+    const brouillon = restaure.current
+    restaure.current = false
+    if (existant || !beneficiaireId || brouillon) return
     setLignes(
       d.couvertures
         .filter((c) => c.beneficiaire_id === beneficiaireId)

@@ -40,11 +40,15 @@ export function Fournisseur({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let actif = true
+    // Supabase renvoie un nouvel objet utilisateur à chaque retour sur l'appli (rafraîchissement du jeton) :
+    // on ne change d'utilisateur que si c'en est vraiment un autre, sinon tout l'écran serait rechargé
+    // et les opérations en cours (saisie, import) perdues.
+    const changer = (u: Utilisateur | null) => setUtilisateur((avant) => (avant?.id === u?.id ? avant : u))
     api.utilisateurCourant().then((u) => {
-      if (actif) setUtilisateur(u)
+      if (actif) changer(u)
       if (!u && actif) setPret(true)
     })
-    const desabonner = api.surChangementSession((u) => setUtilisateur(u))
+    const desabonner = api.surChangementSession(changer)
     return () => {
       actif = false
       desabonner()

@@ -14,7 +14,8 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // « prompt » : une nouvelle version ne recharge jamais la page d'elle-même (opérations en cours préservées).
+      registerType: 'prompt',
       includeAssets: ['icon.svg'],
       manifest: {
         name: 'Rembourse – suivi des remboursements santé',

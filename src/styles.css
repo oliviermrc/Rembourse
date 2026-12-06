@@ -86,6 +86,17 @@ button, input, select, textarea { font: inherit; color: inherit; }
   min-height: 60px;
 }
 .bandeau-demo + .contenu .entete { padding-top: 14px; }
+.bandeau-maj {
+  background: var(--accent-doux);
+  color: var(--accent);
+  text-align: center;
+  font-size: 0.85rem;
+  padding: 8px 16px;
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  align-items: center;
+}
 .entete h1 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .barre-onglets {

@@ -1,9 +1,11 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type SetStateAction } from 'react'
 import { Link } from 'react-router-dom'
 import { EnTete } from '../components/ui'
 import { api } from '../data'
 import type { ImageReleve } from '../data/api'
 import { preparerFichier } from '../lib/images'
+import { useEtatEcran } from '../lib/persistance'
+import { avecReprise } from '../lib/reprise'
 import { aujourdhuiIso, formatDate, formatEuros, nouvelId } from '../lib/format'
 import { devinerCategorie, normaliser, rapprocher, type Proposition, type Rapprochement, type ResultatAnalyse } from '../lib/rapprochement'
 import { useDonnees, useEtat } from '../store'
@@ -30,17 +32,25 @@ const LIBELLES: Record<Proposition['type'], string> = {
 export default function Import() {
   const d = useDonnees()
   const { recharger } = useEtat()
-  const [captures, setCaptures] = useState<Capture[]>([])
-  const [etape, setEtape] = useState<'choix' | 'analyse' | 'resultats' | 'termine'>('choix')
-  const [erreur, setErreur] = useState<string | null>(null)
-  const [analyse, setAnalyse] = useState<ResultatAnalyse | null>(null)
-  const [selection, setSelection] = useState<Set<number>>(new Set())
-  const [beneficiairesChoisis, setBeneficiairesChoisis] = useState<Record<number, string>>({})
-  const [organismesChoisis, setOrganismesChoisis] = useState<Record<number, string>>({})
+  // Tout l'état de l'import est conservé si le téléphone ferme l'appli en arrière-plan.
+  const [captures, setCaptures] = useEtatEcran<Capture[]>('import-captures', [])
+  const [etape, setEtape] = useEtatEcran<'choix' | 'analyse' | 'resultats' | 'termine'>('import-etape', 'choix')
+  const [erreur, setErreur] = useEtatEcran<string | null>('import-erreur', null)
+  const [info, setInfo] = useState<string | null>(null)
+  const [analyse, setAnalyse] = useEtatEcran<ResultatAnalyse | null>('import-analyse', null)
+  const [selectionListe, setSelectionListe] = useEtatEcran<number[]>('import-selection', [])
+  const selection = useMemo(() => new Set(selectionListe), [selectionListe])
+  const setSelection = (v: SetStateAction<Set<number>>) =>
+    setSelectionListe((avant) => [...(typeof v === 'function' ? v(new Set(avant)) : v)])
+  const [beneficiairesChoisis, setBeneficiairesChoisis] = useEtatEcran<Record<number, string>>('import-beneficiaires', {})
+  const [organismesChoisis, setOrganismesChoisis] = useEtatEcran<Record<number, string>>('import-organismes', {})
   // Données figées au moment de l'analyse : enregistrer les changements ne doit pas relancer le rapprochement.
-  const [instantane, setInstantane] = useState<Donnees | null>(null)
-  const [nbAppliquees, setNbAppliquees] = useState(0)
-  const [enregistrement, setEnregistrement] = useState(false)
+  const [instantane, setInstantane] = useEtatEcran<Donnees | null>('import-instantane', null)
+  // Identifiants des soins et remboursements à créer, fixés dès l'analyse : un enregistrement interrompu
+  // puis relancé réécrit les mêmes lignes au lieu de créer des doublons.
+  const [ids, setIds] = useEtatEcran<{ soin: string[]; remb: string[] }>('import-ids', { soin: [], remb: [] })
+  const [nbAppliquees, setNbAppliquees] = useEtatEcran('import-nb', 0)
+  const [enregistrement, setEnregistrement] = useEtatEcran('import-enregistrement', false)
   const entree = useRef<HTMLInputElement>(null)
 
   const resultat: Rapprochement | null = useMemo(
@@ -76,12 +86,18 @@ export default function Import() {
     setErreur(null)
     setEtape('analyse')
     try {
-      const res = await api.analyserReleve(
-        captures.map((c) => c.image),
-        d.organismes.map((o) => o.nom),
-        d.beneficiaires.map((b) => b.prenom),
+      const res = await avecReprise(
+        () =>
+          api.analyserReleve(
+            captures.map((c) => c.image),
+            d.organismes.map((o) => o.nom),
+            d.beneficiaires.map((b) => b.prenom),
+          ),
+        () => setInfo('Connexion coupée pendant que l’appli était en arrière-plan : analyse relancée…'),
       )
+      setInfo(null)
       const r = rapprocher(res, d)
+      setIds({ soin: res.lignes.map(() => nouvelId()), remb: res.lignes.map(() => nouvelId()) })
       setInstantane(d)
       setAnalyse(res)
       setOrganismesChoisis({})
@@ -91,10 +107,31 @@ export default function Import() {
       )
       setEtape('resultats')
     } catch (e) {
+      setInfo(null)
       setErreur((e as Error).message)
       setEtape('choix')
     }
   }
+
+  // L'appli a été fermée par le téléphone pendant une analyse ou un enregistrement : on reprend.
+  const repriseFaite = useRef(false)
+  useEffect(() => {
+    if (repriseFaite.current) return
+    repriseFaite.current = true
+    if (etape === 'analyse') {
+      if (captures.length > 0) {
+        setInfo('Analyse interrompue quand l’appli était en arrière-plan : reprise…')
+        analyser()
+      } else {
+        setEtape('choix')
+        setErreur('L’analyse a été interrompue : ajoutez de nouveau vos captures puis relancez-la.')
+      }
+    } else if (enregistrement && etape === 'resultats') {
+      setInfo('Enregistrement interrompu quand l’appli était en arrière-plan : reprise…')
+      appliquer()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   function basculer(i: number) {
     setSelection((s) => {
@@ -140,7 +177,7 @@ export default function Import() {
         if (existante) Object.assign(existante, valeurs)
         else
           lignes.push({
-            id: nouvelId(), foyer_id: d.foyerId, soin_id: p.soin.id, organisme_id: organismeId,
+            id: ids.remb[i] ?? nouvelId(), foyer_id: d.foyerId, soin_id: p.soin.id, organisme_id: organismeId,
             montant_attendu: montant, ...valeurs,
           })
       } else if (p.type === 'nouveau') {
@@ -152,7 +189,7 @@ export default function Import() {
         if (!groupe) {
           groupe = {
             soin: {
-              id: nouvelId(),
+              id: ids.soin[i] ?? nouvelId(),
               foyer_id: d.foyerId,
               beneficiaire_id: beneficiaireId,
               date_soin: date,
@@ -168,7 +205,7 @@ export default function Import() {
         // Plusieurs versements d'un même organisme sont gardés s'ils sont de montants différents.
         if (!groupe.lignes.some((r) => r.organisme_id === organismeId && Math.abs((r.montant_recu ?? r.montant_attendu) - montant) <= 0.005))
           groupe.lignes.push({
-            id: nouvelId(), foyer_id: d.foyerId, soin_id: groupe.soin.id, organisme_id: organismeId,
+            id: ids.remb[i] ?? nouvelId(), foyer_id: d.foyerId, soin_id: groupe.soin.id, organisme_id: organismeId,
             montant_attendu: montant, ...valeurs,
           })
       }
@@ -178,7 +215,10 @@ export default function Import() {
     let enregistres = 0
     try {
       for (const { soin, lignes } of [...parSoin.values(), ...nouveaux.values()]) {
-        await api.enregistrerSoin(soin, lignes)
+        await avecReprise(
+          () => api.enregistrerSoin(soin, lignes),
+          () => setInfo('Connexion coupée pendant que l’appli était en arrière-plan : enregistrement repris…'),
+        )
         enregistres++
       }
       await recharger()
@@ -186,16 +226,14 @@ export default function Import() {
       setEtape('termine')
     } catch (e) {
       await recharger()
-      if (enregistres > 0) {
-        // Une partie est déjà enregistrée : réappliquer créerait des doublons, il faut relancer l'analyse.
-        setAnalyse(null)
-        setEtape('choix')
-        setErreur(
-          `${(e as Error).message} — ${enregistres} soin(s) ont déjà été enregistrés. Relancez l’analyse : ` +
-            'les lignes déjà prises en compte apparaîtront comme « Déjà à jour ».',
-        )
-      } else setErreur((e as Error).message)
+      // Les identifiants étant fixés dès l'analyse, réappliquer réécrit les mêmes lignes sans doublon.
+      setErreur(
+        enregistres > 0
+          ? `${(e as Error).message} — ${enregistres} soin(s) déjà enregistrés. Vous pouvez réappliquer sans risque de doublon.`
+          : (e as Error).message,
+      )
     } finally {
+      setInfo(null)
       setEnregistrement(false)
     }
   }
@@ -221,6 +259,7 @@ export default function Import() {
     <>
       <EnTete titre="Importer un relevé" retour />
       {erreur && <div className="alerte alerte-erreur">{erreur}</div>}
+      {info && <div className="alerte">{info}</div>}
 
       {etape !== 'resultats' && (
         <>
