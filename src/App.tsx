@@ -1,9 +1,8 @@
-import { useEffect, useRef } from 'react'
-import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { NavLink, Navigate, Route, Routes } from 'react-router-dom'
 import { Chargement } from './components/ui'
 import { api } from './data'
 import { useEtat } from './store'
-import { memoriserPage, pageARestaurer } from './lib/persistance'
+import { useDefilementConserve } from './lib/defilement'
 import { BandeauMiseAJour } from './components/MiseAJour'
 import Connexion from './pages/Connexion'
 import ChoixFoyer from './pages/ChoixFoyer'
@@ -41,38 +40,9 @@ function Onglet({ to, nom, libelle }: { to: string; nom: keyof typeof icones; li
   )
 }
 
-// Position de défilement à retrouver si l'appli a été relancée sur la page quittée (lue au démarrage).
-const defilementInitial = pageARestaurer()
-
-/** Garde en mémoire la page et le défilement, pour retrouver le même écran après une fermeture par le système. */
-function useMemoirePage(pret: boolean) {
-  const { pathname, search } = useLocation()
-  const chemin = pathname + search
-  const restaure = useRef(false)
-  useEffect(() => {
-    const noter = () => memoriserPage(chemin, window.scrollY)
-    noter()
-    const surVisibilite = () => document.visibilityState === 'hidden' && noter()
-    document.addEventListener('visibilitychange', surVisibilite)
-    window.addEventListener('pagehide', noter)
-    return () => {
-      document.removeEventListener('visibilitychange', surVisibilite)
-      window.removeEventListener('pagehide', noter)
-    }
-  }, [chemin])
-  // Une fois les données affichées, revenir à la position de défilement d'avant.
-  useEffect(() => {
-    if (!pret || restaure.current) return
-    restaure.current = true
-    if (defilementInitial && defilementInitial.chemin === chemin && defilementInitial.defilement > 0) {
-      requestAnimationFrame(() => window.scrollTo(0, defilementInitial.defilement))
-    }
-  }, [pret, chemin])
-}
-
 export default function App() {
   const { utilisateur, pret, foyer, donnees, erreur, recharger } = useEtat()
-  useMemoirePage(pret && !!donnees)
+  useDefilementConserve(pret && !!utilisateur && !!foyer && !!donnees)
 
   if (!pret) return <Chargement />
   if (!utilisateur) return <Connexion />
